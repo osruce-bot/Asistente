@@ -1,37 +1,40 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: Arial, "Helvetica Neue", sans-serif;
-  --font-mono: Arial, "Helvetica Neue", sans-serif;
-  
-  /* Brand colors matching the requested intense palette */
-  --color-primary: #004CE6;     /* Saturated intense blue */
-  --color-navy: #001233;        /* Deep midnight navy */
-  --color-brand-red: #E60000;   /* Vibrant intense red */
-  --color-burgundy: #590202;    /* Deep rich burgundy */
-  --color-charcoal: #080808;    /* Charcoal black */
+  --font-sans: "Play", Arial, "Helvetica Neue", sans-serif;
+  --font-mono: "Play", ui-monospace, SFMono-Regular, monospace;
+
+  /* Identidad corporativa RE/MAX Power Expo en tema oscuro */
+  --color-primary: #004CE6;
+  --color-navy: #0B1120;
+  --color-surface: #111A2E;
+  --color-surface-elevated: #16223B;
+  --color-border-subtle: #1E2D4A;
+  --color-brand-red: #E60000;
+  --color-burgundy: #590202;
+  --color-charcoal: #080D1A;
 }
 
-/* Custom general styling overrides */
 html {
-  font-size: 106.25%; /* Ligeramente más grande (17px base) */
+  font-size: 100%;
+  font-family: "Play", Arial, "Helvetica Neue", sans-serif;
+  color-scheme: dark;
 }
 
 body {
-  font-family: Arial, "Helvetica Neue", sans-serif !important;
-  background-color: #0B1120;
-  color: #f8fafc;
+  font-family: "Play", Arial, "Helvetica Neue", sans-serif;
+  background-color: #080D1A;
+  color: #f1f5f9;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* High Legibility classes based on brand colors */
-.bg-brand-gradient {
-  background: linear-gradient(135deg, #0B1120 0%, #004CE6 100%);
+/* Cifras tabulares para montos, fechas y contadores */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-.text-navy {
-  color: #001233;
-}
-
+/* Utilidades de marca y superficies */
 .bg-navy {
   background-color: #0B1120;
 }
@@ -56,13 +59,58 @@ body {
   background-color: #E60000;
 }
 
-/* Scrollbars */
+/* Anillo de enfoque visible para accesibilidad */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* Ocultar barra de desplazamiento en contenedores horizontales controlados */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Animaciones discretas respetando preferencias de movimiento */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Barras de desplazamiento */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #0B1120;
+  background: #080D1A;
 }
 ::-webkit-scrollbar-thumb {
   background: #1E2D4A;
@@ -71,4 +119,3 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #2A3B5C;
 }
-

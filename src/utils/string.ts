@@ -17,3 +17,15 @@ export function capitalizeWords(str?: string | null): string {
     })
     .join('');
 }
+
+/**
+ * Enmascara parcialmente números de cuenta bancaria o CCI en listados generales,
+ * conservando visibles únicamente los últimos dígitos.
+ */
+export function maskSensitiveNumber(value?: string | null, visibleSuffix = 4): string {
+  if (!value || !value.trim()) return 'No registrado';
+  const clean = value.trim();
+  if (clean.length <= visibleSuffix) return '••••';
+  const suffix = clean.slice(-visibleSuffix);
+  return `•••• •••• ${suffix}`;
+}

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Cita, Asistente } from '../types';
+import { Cita, Asistente, TramoSalarialAplicado } from '../types';
 import { formatPEN } from './currency';
 import { formatToDDMMYYYY } from './date';
 
@@ -21,7 +21,6 @@ export async function exportCitasToExcel(
   }
 ) {
   const XLSX = await import('xlsx');
-  // Format month name (YYYY-MM to Month YYYY)
   const parts = mes.split('-');
   const year = parts[0];
   const monthNum = parseInt(parts[1], 10);
@@ -31,14 +30,12 @@ export async function exportCitasToExcel(
   ];
   const mesNombre = nombreMeses[monthNum - 1] || 'General';
 
-  // Prepare metadata rows
-  const titleRow = [`OSCAR RUSSO (RUC: 10077932823) — REPORTE DE PLANILLA Y CITAS` ];
+  const titleRow = [`OSCAR RUSSO (RUC: 10077932823) — REPORTE DE PLANILLA Y CITAS`];
   const subTitleRow = [`Periodo: ${mesNombre} ${year}`];
   const assistantRow = [`Colaborador: ${asistenteNombre}`];
   const dateRow = [`Generado el: ${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`];
-  const emptyRow = [];
+  const emptyRow: any[] = [];
 
-  // Table headers
   const headers = [
     'ITEM',
     'FECHA CITA',
@@ -52,28 +49,23 @@ export async function exportCitasToExcel(
     'MONTO BONO (S/.)'
   ];
 
-  // Map rows
-  const rows = citas.map((cita, index) => {
-    return [
-      index + 1,
-      formatToDDMMYYYY(cita.fechaCita),
-      cita.horaCita,
-      cita.clienteNombre,
-      cita.direccionPropiedad,
-      cita.tipoPropiedad,
-      cita.tipoOperacion,
-      cita.estadoCita,
-      cita.estadoCierre,
-      cita.montoBono
-    ];
-  });
+  const rows = citas.map((cita, index) => [
+    index + 1,
+    formatToDDMMYYYY(cita.fechaCita),
+    cita.horaCita,
+    cita.clienteNombre,
+    cita.direccionPropiedad,
+    cita.tipoPropiedad,
+    cita.tipoOperacion,
+    cita.estadoCita,
+    cita.estadoCierre,
+    cita.montoBono
+  ]);
 
-  // Totals Breakdown
-  const totalsHeaderRow = ['', '', '', '', '', '', '', '', 'SUELDO BÁSICO FIJO:', totales.sueldoBasico];
+  const totalsHeaderRow = ['', '', '', '', '', '', '', '', 'SUELDO BASE MENSUAL:', totales.sueldoBasico];
   const totalsBonosRow = ['', '', '', '', '', '', '', '', 'TOTAL BONOS LOGRADOS:', totales.totalBonos];
-  const totalsPagarRow = ['', '', '', '', '', '', '', '', 'TOTAL NETO A PAGAR S/.', totales.totalPagar];
+  const totalsPagarRow = ['', '', '', '', '', '', '', '', 'TOTAL MENSUAL S/.', totales.totalPagar];
 
-  // Assemble all rows
   const aoaData = [
     titleRow,
     subTitleRow,
@@ -88,30 +80,25 @@ export async function exportCitasToExcel(
     totalsPagarRow
   ];
 
-  // Create worksheet
   const worksheet = XLSX.utils.aoa_to_sheet(aoaData);
-
-  // Set merges
   worksheet['!merges'] = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } },
     { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } },
     { s: { r: 2, c: 0 }, e: { r: 2, c: 4 } }
   ];
 
-  // Set widths
-  const colWidths = [
-    { wch: 6 },  // Item
-    { wch: 14 }, // Fecha
-    { wch: 10 }, // Hora
-    { wch: 25 }, // Cliente
-    { wch: 35 }, // Dirección
-    { wch: 18 }, // Tipo Propiedad
-    { wch: 12 }, // Operación
-    { wch: 15 }, // Estado Cita
-    { wch: 15 }, // Estado Cierre
-    { wch: 18 }  // Monto bono
+  worksheet['!cols'] = [
+    { wch: 6 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 25 },
+    { wch: 35 },
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 18 }
   ];
-  worksheet['!cols'] = colWidths;
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Planilla_Citas');
@@ -120,19 +107,38 @@ export async function exportCitasToExcel(
   XLSX.writeFile(workbook, `Planilla_${cleanName}_${mesNombre}_${year}.xlsx`);
 }
 
+export interface PdfPayrollTotals {
+  sueldoBasico: number;
+  totalBonos: number;
+  totalPagar: number;
+  montoAdelantoQuincena?: number;
+  // Campos dinámicos opcionales (retrocompatibles)
+  sueldoQ1?: number;
+  sueldoQ2?: number;
+  tramosAplicados?: TramoSalarialAplicado[];
+  bonosVenta?: number;
+  bonosAlquiler?: number;
+  adelantosAdicionales?: number;
+  quincenaProgramada?: number;
+  quincenaPagada?: number;
+  quincenaFechaPago?: string;
+  finMesCalculado?: number;
+  finMesPagado?: number;
+  finMesFechaPago?: string;
+  saldoPendiente?: number;
+  rxhQuincena?: string;
+  rxhFinMes?: string;
+}
+
 /**
- * Generates a beautiful PDF Payment Receipt for an assistant's monthly salary and bonuses
+ * Generates a PDF Payment Receipt for an assistant's monthly salary, proportional tranches,
+ * bonuses, independent fortnight/month-end payments, and balances.
  */
 export async function exportCitasToPDF(
   citas: Cita[],
   mes: string,
   asistente: Asistente,
-  totales: {
-    sueldoBasico: number;
-    totalBonos: number;
-    totalPagar: number;
-    montoAdelantoQuincena?: number;
-  }
+  totales: PdfPayrollTotals
 ) {
   const { jsPDF } = await import('jspdf');
   const { default: autoTable } = await import('jspdf-autotable');
@@ -148,117 +154,208 @@ export async function exportCitasToPDF(
 
   const doc = new jsPDF('portrait', 'pt', 'a4');
 
-  // Corporate Color Scheme
-  const navyColor = [1, 22, 64];       // Deep Navy #011640
-  const blueColor = [5, 84, 242];      // Intense Blue #0554F2
-  const textDark = [13, 13, 13];       // Midnight Charcoal #0D0D0D
-  const bgLight = [248, 250, 252];     // slate-50
+  const navyColor = [11, 17, 32];       // #0B1120
+  const blueColor = [0, 76, 230];       // #004CE6
+  const textDark = [15, 23, 42];        // #0F172A
+  const bgLight = [248, 250, 252];      // #F8FAFC
 
   // 1. Header Box
   doc.setFillColor(navyColor[0], navyColor[1], navyColor[2]);
-  doc.rect(40, 40, 515, 60, 'F');
+  doc.rect(40, 36, 515, 58, 'F');
 
   doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(14);
+  doc.setFontSize(13);
   doc.setTextColor(255, 255, 255);
-  doc.text('OSCAR RUSSO — BOLETA DE LIQUIDACIÓN DE PLANILLA', 60, 68);
-  
+  doc.text('OSCAR RUSSO — BOLETA DE LIQUIDACIÓN DE PLANILLA', 56, 62);
+
   doc.setFont('Helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(191, 219, 254); // blue-200
-  doc.text('R.U.C. 10077932823 — CONTROL DE RECURSOS HUMANOS', 60, 84);
+  doc.setFontSize(8.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text('RE/MAX Power Expo  |  R.U.C. 10077932823  |  Lima, Perú', 56, 79);
 
   // 2. Colaborador Metadata
   doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(navyColor[0], navyColor[1], navyColor[2]);
-  doc.text('DATOS DEL COLABORADOR', 40, 130);
+  doc.text('DATOS DEL COLABORADOR Y PERIODO', 40, 118);
 
-  // Divider line
-  doc.setDrawColor(226, 232, 240); // slate-200
+  doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(1);
-  doc.line(40, 136, 555, 136);
+  doc.line(40, 123, 555, 123);
 
+  doc.setFontSize(8.5);
   doc.setFont('Helvetica', 'bold');
   doc.setTextColor(textDark[0], textDark[1], textDark[2]);
-  doc.text('Nombre Completo:', 40, 155);
-  doc.text('D.N.I.:', 40, 172);
-  doc.text('Cargo / Rol:', 40, 189);
-  doc.text('Fecha Ingreso:', 40, 206);
+  doc.text('Nombre Completo:', 40, 140);
+  doc.text('D.N.I.:', 40, 155);
+  doc.text('Cargo / Rol:', 40, 170);
+  doc.text('Fecha Ingreso:', 40, 185);
 
   doc.setFont('Helvetica', 'normal');
-  doc.text(asistente.nombreCompleto, 150, 155);
-  doc.text(asistente.dni, 150, 172);
-  doc.text(asistente.cargo || 'Asistente de Captaciones', 150, 189);
-  doc.text(formatToDDMMYYYY(asistente.fechaIngreso), 150, 206);
+  doc.text(asistente.nombreCompleto || '--', 140, 140);
+  doc.text(asistente.dni || '--', 140, 155);
+  doc.text(asistente.cargo || 'Asistente de Captaciones', 140, 170);
+  doc.text(formatToDDMMYYYY(asistente.fechaIngreso) || '--', 140, 185);
 
-  // Right Column: Pago Details
   doc.setFont('Helvetica', 'bold');
-  doc.text('Periodo Mensual:', 320, 155);
-  doc.text('Banco Depósito:', 320, 172);
-  doc.text('N° de Cuenta:', 320, 189);
-  doc.text('CCI:', 320, 206);
+  doc.text('Periodo Mensual:', 320, 140);
+  doc.text('Banco Depósito:', 320, 155);
+  doc.text('N° de Cuenta:', 320, 170);
+  doc.text('CCI:', 320, 185);
 
   doc.setFont('Helvetica', 'normal');
-  doc.text(`${mesNombre} de ${year}`, 430, 155);
-  doc.text(asistente.banco || 'No especificado', 430, 172);
-  doc.text(asistente.numeroCuenta || '--', 430, 189);
-  doc.text(asistente.cci || '--', 430, 206);
+  doc.text(`${mesNombre} de ${year}`, 425, 140);
+  doc.text(asistente.banco || 'No especificado', 425, 155);
+  doc.text(asistente.numeroCuenta || '--', 425, 170);
+  doc.text(asistente.cci || '--', 425, 185);
 
-  // 3. Compensation Breakdown Table/Section
+  let currentY = 210;
+
+  // 3. Tramos proporcionales (si existen)
+  const tramos = totales.tramosAplicados;
+  if (tramos && tramos.length > 0) {
+    doc.setFont('Helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(navyColor[0], navyColor[1], navyColor[2]);
+    doc.text('DETALLE PROPORCIONAL DE SUELDO BASE (MES COMERCIAL 30 DÍAS)', 40, currentY);
+    doc.line(40, currentY + 5, 555, currentY + 5);
+
+    autoTable(doc, {
+      startY: currentY + 12,
+      head: [['Quincena', 'Tramo (Días)', 'Días Com.', 'RMV Vigente', 'Subtotal']],
+      body: tramos.map((t) => [
+        t.quincena === 1 ? '1ra Quincena' : '2da Quincena',
+        `Día ${t.desdeDia} al ${t.hastaDia}`,
+        `${t.dias} d.`,
+        formatPEN(t.rmv),
+        formatPEN(t.monto),
+      ]),
+      theme: 'grid',
+      headStyles: {
+        fillColor: navyColor as [number, number, number],
+        textColor: [255, 255, 255],
+        fontSize: 7.5,
+        fontStyle: 'bold',
+      },
+      bodyStyles: {
+        fontSize: 7.5,
+        textColor: textDark as [number, number, number],
+      },
+      columnStyles: {
+        2: { halign: 'center' },
+        3: { halign: 'right' },
+        4: { halign: 'right', fontStyle: 'bold' },
+      },
+      margin: { left: 40, right: 40 },
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 18;
+  }
+
+  // 4. Resumen de Conceptos y Pagos
   doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(navyColor[0], navyColor[1], navyColor[2]);
-  doc.text('RESUMEN DE CONCEPTOS DE COMPENSACIÓN', 40, 240);
-  doc.line(40, 246, 555, 246);
+  doc.text('RESUMEN DE COMPENSACIÓN, PAGOS Y SALDOS', 40, currentY);
+  doc.line(40, currentY + 5, 555, currentY + 5);
 
-  // Concepts Box
-  doc.setFillColor(bgLight[0], bgLight[1], bgLight[2]);
-  doc.roundedRect(40, 255, 515, 75, 4, 4, 'F');
-
-  doc.setFont('Helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(textDark[0], textDark[1], textDark[2]);
-  doc.text('1. Sueldo Básico Fijo Mensual (RMV de Ley Vigente):', 60, 275);
-  doc.text('2. Comisión Variable (Suma de Bonos de Citas Cerradas Efectivas):', 60, 292);
-  
-  const hasAdelanto = typeof totales.montoAdelantoQuincena === 'number' && totales.montoAdelantoQuincena > 0;
-  const labelAdelanto = hasAdelanto
-    ? `3. Adelanto en Quincena (Descontado con RHe):`
-    : '3. Descuentos / Retenciones autorizadas:';
-  doc.text(labelAdelanto, 60, 309);
-
-  doc.setFont('Helvetica', 'bold');
-  doc.text(formatPEN(totales.sueldoBasico), 480, 275, { align: 'right' });
-  doc.text(formatPEN(totales.totalBonos), 480, 292, { align: 'right' });
-  const valAdelanto = hasAdelanto ? -totales.montoAdelantoQuincena! : 0;
-  doc.text(formatPEN(valAdelanto), 480, 309, { align: 'right' });
-
-  // Pagar Summary Callout Box
-  doc.setFillColor(239, 246, 255); // blue-50
-  doc.rect(40, 340, 515, 35, 'F');
-  
-  doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(blueColor[0], blueColor[1], blueColor[2]);
-  doc.text('TOTAL NETO LIQUIDADO A TRANSFERIR:', 60, 362);
-  doc.text(formatPEN(totales.totalPagar), 480, 362, { align: 'right' });
-
-  // 4. Detalle de citas efectivas que sustentan los bonos
-  doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(navyColor[0], navyColor[1], navyColor[2]);
-  doc.text('CITAS LOGRADAS EFECTIVAS EN ESTE PERIODO', 40, 400);
-  doc.line(40, 406, 555, 406);
-
-  const tableHeaders = [
-    ['Fecha', 'Cliente', 'Propiedad', 'Operación', 'Estado Cierre', 'Bono']
+  const summaryRows: Array<[string, string]> = [
+    ['Sueldo Base Mensual Calculado (RMV)', formatPEN(totales.sueldoBasico)],
   ];
 
-  const closedCitas = citas.filter(c => c.estadoCierre === 'CERRADO' || c.estadoCierre === 'LIQUIDADO');
+  if (typeof totales.sueldoQ1 === 'number' && typeof totales.sueldoQ2 === 'number') {
+    summaryRows.push([
+      `   • Desglose Q1 / Q2`,
+      `Q1: ${formatPEN(totales.sueldoQ1)}  |  Q2: ${formatPEN(totales.sueldoQ2)}`,
+    ]);
+  }
 
-  const tableRows = closedCitas.map(c => {
-    const safeFecha = formatToDDMMYYYY(c.fechaCita);
+  if (typeof totales.bonosVenta === 'number' || typeof totales.bonosAlquiler === 'number') {
+    summaryRows.push(['Bonos por Cierres de Venta', formatPEN(totales.bonosVenta || 0)]);
+    summaryRows.push(['Bonos por Cierres de Alquiler', formatPEN(totales.bonosAlquiler || 0)]);
+  } else {
+    summaryRows.push(['Comisión Variable (Bonos por Citas Cerradas)', formatPEN(totales.totalBonos)]);
+  }
+
+  if (typeof totales.adelantosAdicionales === 'number' && totales.adelantosAdicionales > 0) {
+    summaryRows.push(['Adelantos Adicionales Descontados', `-${formatPEN(totales.adelantosAdicionales)}`]);
+  } else if (typeof totales.montoAdelantoQuincena === 'number' && totales.montoAdelantoQuincena > 0 && typeof totales.quincenaPagada !== 'number') {
+    summaryRows.push(['Adelanto en Quincena', `-${formatPEN(totales.montoAdelantoQuincena)}`]);
+  }
+
+  if (typeof totales.quincenaProgramada === 'number') {
+    const qPag = totales.quincenaPagada ?? 0;
+    const qInfo = totales.quincenaFechaPago ? ` (${formatToDDMMYYYY(totales.quincenaFechaPago)})` : '';
+    summaryRows.push([
+      `Quincena — Calc: ${formatPEN(totales.quincenaProgramada)} | Pagado${qInfo}`,
+      formatPEN(qPag),
+    ]);
+  }
+
+  if (typeof totales.finMesCalculado === 'number') {
+    const fPag = totales.finMesPagado ?? 0;
+    const fInfo = totales.finMesFechaPago ? ` (${formatToDDMMYYYY(totales.finMesFechaPago)})` : '';
+    summaryRows.push([
+      `Fin de Mes — Calc: ${formatPEN(totales.finMesCalculado)} | Pagado${fInfo}`,
+      formatPEN(fPag),
+    ]);
+  }
+
+  if (totales.rxhQuincena || totales.rxhFinMes) {
+    summaryRows.push([
+      'Control Recibos por Honorarios (RxH)',
+      `Quincena: ${totales.rxhQuincena || 'Pendiente'}  |  Fin de Mes: ${totales.rxhFinMes || 'Pendiente'}`,
+    ]);
+  }
+
+  autoTable(doc, {
+    startY: currentY + 12,
+    body: summaryRows,
+    theme: 'plain',
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 4,
+      textColor: textDark as [number, number, number],
+      fillColor: bgLight as [number, number, number],
+    },
+    columnStyles: {
+      0: { cellWidth: 345 },
+      1: { cellWidth: 170, halign: 'right', fontStyle: 'bold' },
+    },
+    margin: { left: 40, right: 40 },
+  });
+
+  currentY = (doc as any).lastAutoTable.finalY + 8;
+
+  // Callout Net / Saldo
+  doc.setFillColor(239, 246, 255);
+  doc.rect(40, currentY, 515, 34, 'F');
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(blueColor[0], blueColor[1], blueColor[2]);
+
+  if (typeof totales.saldoPendiente === 'number') {
+    const totalMensual = totales.sueldoBasico + totales.totalBonos;
+    doc.text(`TOTAL MENSUAL: ${formatPEN(totalMensual)}`, 56, currentY + 21);
+    doc.text(`SALDO PENDIENTE: ${formatPEN(totales.saldoPendiente)}`, 540, currentY + 21, { align: 'right' });
+  } else {
+    doc.text('TOTAL NETO LIQUIDADO A TRANSFERIR:', 56, currentY + 21);
+    doc.text(formatPEN(totales.totalPagar), 540, currentY + 21, { align: 'right' });
+  }
+
+  currentY += 54;
+
+  // 5. Detalle de citas efectivas
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(navyColor[0], navyColor[1], navyColor[2]);
+  doc.text('CITAS LOGRADAS EFECTIVAS EN ESTE PERIODO', 40, currentY);
+  doc.line(40, currentY + 5, 555, currentY + 5);
+
+  const tableHeaders = [['Fecha', 'Cliente', 'Propiedad', 'Operación', 'Estado Cierre', 'Bono']];
+  const closedCitas = citas.filter((c) => c.estadoCierre === 'CERRADO' || c.estadoCierre === 'LIQUIDADO');
+  const tableRows = closedCitas.map((c) => {
+    const safeFecha = formatToDDMMYYYY(c.fechaCita || c.fechaCierre);
     const safeNombre = c.clienteNombre || 'Sin nombre';
     const safeDireccion = c.direccionPropiedad || 'Sin dirección';
     return [
@@ -276,7 +373,7 @@ export async function exportCitasToPDF(
   }
 
   autoTable(doc, {
-    startY: 415,
+    startY: currentY + 12,
     head: tableHeaders,
     body: tableRows,
     theme: 'striped',
@@ -301,13 +398,11 @@ export async function exportCitasToPDF(
     margin: { left: 40, right: 40 }
   });
 
-  const finalY = (doc as any).lastAutoTable.finalY + 60;
+  const finalY = Math.min(735, (doc as any).lastAutoTable.finalY + 50);
 
-  // Signatures Area
-  doc.setDrawColor(203, 213, 225); // slate-300
+  doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.5);
 
-  // Left Signature: Colaboradora
   doc.line(80, finalY, 220, finalY);
   doc.setFont('Helvetica', 'bold');
   doc.setFontSize(8);
@@ -317,7 +412,6 @@ export async function exportCitasToPDF(
   doc.text(asistente.nombreCompleto, 150, finalY + 24, { align: 'center' });
   doc.text(`D.N.I.: ${asistente.dni}`, 150, finalY + 36, { align: 'center' });
 
-  // Right Signature: Oscar Russo
   doc.line(375, finalY, 515, finalY);
   doc.setFont('Helvetica', 'bold');
   doc.text('OSCAR RUSSO', 445, finalY + 12, { align: 'center' });

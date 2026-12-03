@@ -4,174 +4,209 @@
  */
 
 import React, { useState } from 'react';
-import { 
-  Building2, 
-  Lock, 
-  KeyRound, 
-  Shield, 
-  Users, 
+import {
+  Building2,
+  Lock,
+  Shield,
   AlertCircle,
   LockOpen,
   Cloud,
-  LogOut
+  CloudOff,
+  Eye,
+  EyeOff,
+  RefreshCw,
 } from 'lucide-react';
 import { ConfigGeneral, AccesoUsuario } from '../types';
 
 interface LockScreenProps {
   config: ConfigGeneral;
   onUnlock: (role: 'admin' | 'asistente', profileName?: string) => void;
-  user: any; // User | null
+  user: any;
   isSyncing: boolean;
+  cloudOnline?: boolean;
   cloudSyncError?: string | null;
+  googleLoginError?: string | null;
   onGoogleLogin: () => void;
   onGoogleLogout: () => void;
+  onRetrySync?: () => void;
 }
 
 export default function LockScreen({
   config,
   onUnlock,
-  user,
   isSyncing,
+  cloudOnline = true,
   cloudSyncError,
-  onGoogleLogin,
-  onGoogleLogout
+  onRetrySync,
 }: LockScreenProps) {
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Fallback defaults if not set in config yet
   const defaultProfiles: AccesoUsuario[] = [
-    { id: 'acc-1', nombre: 'Oscar Russo', usuario: 'oscar', rol: 'admin', clave: config.claveAdmin || 'admin123' },
-    { id: 'acc-2', nombre: 'Asistente Principal', usuario: 'asistente', rol: 'asistente', clave: config.claveAsistente || 'asistente123' }
+    {
+      id: 'acc-1',
+      nombre: 'Oscar Russo',
+      usuario: 'oscar',
+      rol: 'admin',
+      clave: config.claveAdmin || 'admin123',
+    },
+    {
+      id: 'acc-2',
+      nombre: 'Asistente Principal',
+      usuario: 'asistente',
+      rol: 'asistente',
+      clave: config.claveAsistente || 'asistente123',
+    },
   ];
 
-  const profiles = config.accesosPermitidos && config.accesosPermitidos.length > 0 
-    ? config.accesosPermitidos 
-    : defaultProfiles;
+  const profiles =
+    config.accesosPermitidos && config.accesosPermitidos.length > 0
+      ? config.accesosPermitidos
+      : defaultProfiles;
 
   const handleVerify = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (!selectedProfileId) {
-      setErrorMsg('Por favor, seleccione su cuenta de usuario para ingresar.');
+      setErrorMsg('Seleccione un usuario autorizado antes de ingresar.');
       return;
     }
 
-    const selectedProfile = profiles.find(p => p.id === selectedProfileId);
+    const selectedProfile = profiles.find((p) => p.id === selectedProfileId);
     if (!selectedProfile) {
-      setErrorMsg('Perfil seleccionado no válido.');
+      setErrorMsg('El perfil seleccionado no se encuentra disponible.');
+      return;
+    }
+
+    if (!passwordInput.trim()) {
+      setErrorMsg('Ingrese su contraseña para continuar.');
       return;
     }
 
     if (passwordInput === selectedProfile.clave) {
       onUnlock(selectedProfile.rol, selectedProfile.nombre);
     } else {
-      setErrorMsg('Contraseña de seguridad incorrecta. Intente de nuevo.');
+      setErrorMsg('La contraseña ingresada es incorrecta. Verifique e intente nuevamente.');
       setPasswordInput('');
     }
   };
 
-  const activeProfile = profiles.find(p => p.id === selectedProfileId);
+  const activeProfile = profiles.find((p) => p.id === selectedProfileId);
 
   return (
-    <div className="min-h-screen bg-[#0B1120] flex items-center justify-center p-4 sm:p-6 md:p-8" id="lock_screen_root">
+    <div
+      className="min-h-screen bg-[#080D1A] flex items-center justify-center p-4 sm:p-6 md:p-8"
+      id="lock_screen_root"
+    >
       <div className="max-w-md w-full bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-2xl overflow-hidden animate-fade-in">
-        
-        {/* Banner header */}
-        <div className="p-6 bg-[#0B1120] text-white text-center space-y-3 relative border-b border-[#1E2D4A]">
-          <div className="mx-auto w-12 h-12 bg-primary rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/20">
+        {/* Cabecera de marca */}
+        <div className="px-6 py-6 bg-[#0B1120] border-b border-[#1E2D4A] text-center space-y-3">
+          <div className="mx-auto w-12 h-12 bg-[#004CE6] rounded-xl flex items-center justify-center shadow-lg shadow-blue-900/30">
             <Building2 className="w-6 h-6 text-white" />
           </div>
-          <div className="space-y-1">
-            <h1 className="text-base font-bold tracking-tight uppercase">
-              REMAX POWER EXPO <span className="text-cyan-400">| RRHH & CITAS</span>
+          <div>
+            <h1 className="text-lg font-bold text-white tracking-tight">
+              RE/MAX Power Expo <span className="text-sky-400">· RRHH y Citas</span>
             </h1>
-            <p className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">
-              Portal de Acceso Autorizado
+            <p className="text-xs text-slate-400 mt-1">
+              Portal de acceso operativo y administrativo
             </p>
           </div>
         </div>
 
-        {/* Sync Status Banner */}
-        {cloudSyncError ? (
-          <div className="bg-amber-950/30 px-5 py-3 border-b border-amber-500/20 flex flex-col gap-1 text-[10px] text-amber-300 animate-fade-in">
-            <div className="flex items-center gap-1.5 font-bold uppercase">
-              <span className="w-2 h-2 bg-amber-500 rounded-full animate-pulse shrink-0" />
-              <span>Sincronización Limitada (Local)</span>
-            </div>
-            <p className="text-slate-300 leading-normal font-medium">
-              {cloudSyncError}
-            </p>
-          </div>
-        ) : (
-          <div className="bg-[#0B1120]/60 px-5 py-2.5 border-b border-[#1E2D4A] flex items-center justify-between text-xs text-slate-400">
-            <div className="flex items-center gap-1.5 text-[10px]">
-              <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
-              <span className="font-semibold text-slate-300">Base de datos en la nube activa (Firestore)</span>
-            </div>
-            {isSyncing && (
-              <span className="text-[9px] font-bold text-cyan-400 animate-pulse uppercase">Sincronizando...</span>
+        {/* Estado discreto de conexión y sincronización */}
+        <div className="px-6 py-2.5 bg-[#0B1120]/70 border-b border-[#1E2D4A] flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-slate-300">
+            {cloudOnline && !cloudSyncError ? (
+              <>
+                <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>
+                  {isSyncing ? 'Sincronizando datos con la nube...' : 'Conexión y respaldo en la nube activos'}
+                </span>
+              </>
+            ) : (
+              <>
+                <CloudOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="text-amber-300">
+                  {isSyncing ? 'Reconectando...' : 'Trabajando con copia local (sin conexión a la nube)'}
+                </span>
+              </>
             )}
           </div>
-        )}
+          {onRetrySync && (cloudSyncError || !cloudOnline) && !isSyncing && (
+            <button
+              type="button"
+              onClick={onRetrySync}
+              className="text-xs text-sky-400 hover:text-sky-300 font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              title="Reintentar sincronización"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Reintentar
+            </button>
+          )}
+        </div>
 
         <div className="p-6 space-y-6">
-          
           {errorMsg && (
-            <div className="p-3.5 bg-rose-950/40 border border-rose-500/30 rounded-lg text-rose-300 flex items-start gap-2.5 text-xs font-semibold animate-fade-in">
+            <div
+              className="p-3.5 bg-rose-950/40 border border-rose-500/40 rounded-xl text-rose-200 flex items-start gap-2.5 text-xs animate-fade-in"
+              role="alert"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
               <span>{errorMsg}</span>
             </div>
           )}
 
+          {/* Bloque 1: Acceso mediante usuario y contraseña */}
           <form onSubmit={handleVerify} className="space-y-4">
-            
-            <div className="p-3 bg-cyan-950/30 border border-cyan-500/20 rounded-xl flex items-start gap-2.5 text-[10px] text-slate-300 font-medium">
-              <Shield className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-              <p className="leading-snug">
-                <strong className="font-bold text-white">Seguridad de Sesión Activa:</strong> Por protección de datos confidenciales de RE/MAX Power Expo, al cerrar la página o navegador la sesión se bloqueará automáticamente y se requerirá ingresar clave nuevamente.
-              </p>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-white">Acceso con contraseña</h2>
+              <span className="text-xs text-slate-400">Sesión protegida</span>
             </div>
 
-            {/* Account select field */}
-            <div className="space-y-2">
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Seleccione su Usuario / Perfil
+            <div className="space-y-1.5">
+              <label
+                htmlFor="login_profile_select"
+                className="block text-xs font-bold text-slate-300"
+              >
+                Usuario autorizado
               </label>
-              <div className="relative">
-                <select
-                  value={selectedProfileId}
-                  onChange={(e) => {
-                    setSelectedProfileId(e.target.value);
-                    setErrorMsg('');
-                    setPasswordInput('');
-                  }}
-                  required
-                  className="block w-full px-3 py-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs font-semibold focus:outline-none focus:border-cyan-400 cursor-pointer"
-                >
-                  <option value="">-- Elija su cuenta autorizada --</option>
-                  {profiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.nombre} ({p.rol === 'admin' ? 'Administrador' : 'Asistente de Captaciones'})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <select
+                id="login_profile_select"
+                value={selectedProfileId}
+                onChange={(e) => {
+                  setSelectedProfileId(e.target.value);
+                  setErrorMsg('');
+                  setPasswordInput('');
+                }}
+                required
+                className="block w-full px-3 py-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-sm focus:outline-none focus:border-sky-400 cursor-pointer"
+              >
+                <option value="">Seleccione su perfil...</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nombre} — {p.rol === 'admin' ? 'Administrador' : 'Asistente'}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {/* Password input box */}
-            <div className="p-4 bg-[#0B1120]/80 border border-[#1E2D4A] rounded-xl space-y-3">
-              <div className="flex items-center gap-2">
-                {activeProfile && activeProfile.rol === 'admin' ? (
-                  <Shield className="w-4 h-4 text-cyan-400" />
-                ) : (
-                  <Users className="w-4 h-4 text-emerald-400" />
-                )}
-                <label className="text-xs font-bold text-slate-200 uppercase">
-                  Contraseña de Seguridad
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="login_password_input"
+                  className="block text-xs font-bold text-slate-300"
+                >
+                  Contraseña
                 </label>
+                {activeProfile && (
+                  <span className="text-xs text-sky-400">
+                    Perfil: {activeProfile.rol === 'admin' ? 'Administrador' : 'Asistente'}
+                  </span>
+                )}
               </div>
 
               <div className="relative">
@@ -179,79 +214,55 @@ export default function LockScreen({
                   <Lock className="w-4 h-4" />
                 </span>
                 <input
-                  type="password"
+                  id="login_password_input"
+                  type={showPassword ? 'text' : 'password'}
                   value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder="Ingrese contraseña asignada"
+                  onChange={(e) => {
+                    setPasswordInput(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  placeholder={selectedProfileId ? 'Ingrese su contraseña' : 'Primero seleccione un usuario'}
                   disabled={!selectedProfileId}
                   required
-                  className="block w-full pl-9 pr-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-cyan-400 text-white font-mono font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                  autoComplete="current-password"
+                  className="block w-full pl-9 pr-11 py-2.5 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  disabled={!selectedProfileId}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-white disabled:opacity-40 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
             <button
               type="submit"
               disabled={!selectedProfileId}
-              className="w-full py-2.5 bg-primary hover:bg-primary/90 text-white rounded-lg font-bold text-xs uppercase tracking-wider shadow-lg shadow-blue-500/20 transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full py-2.5 px-4 bg-[#004CE6] hover:bg-[#003EC2] text-white rounded-lg font-bold text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <LockOpen className="w-4 h-4" />
-              Ingresar al Sistema
+              Ingresar al sistema
             </button>
-
-            <p className="text-[9px] text-center text-slate-400 leading-relaxed pt-2">
-              * Los accesos y contraseñas de seguridad de los perfiles son gestionados por el Administrador desde la pestaña Configuración.
-            </p>
           </form>
 
-          {/* Google Cloud Backup Sync Option */}
-          <div className="pt-4 border-t border-[#1E2D4A] mt-4 space-y-3">
-            {user && !user.isAnonymous ? (
-              <div className="p-3 bg-[#0B1120] border border-[#1E2D4A] rounded-xl flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Cloud className="w-4 h-4 text-cyan-400 animate-pulse shrink-0" />
-                  <div className="text-left">
-                    <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider leading-none">Copia de Seguridad Activa</p>
-                    <p className="text-xs font-bold text-white truncate max-w-[170px] mt-0.5">{user.email}</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={onGoogleLogout}
-                  className="flex items-center gap-1 text-[9px] text-slate-400 hover:text-rose-400 font-bold uppercase tracking-wider bg-[#1E2D4A] hover:bg-rose-950/40 px-2 py-1 rounded transition-colors"
-                >
-                  <LogOut className="w-3 h-3" />
-                  Desvincular
-                </button>
-              </div>
-            ) : (
-              <div className="p-3 bg-amber-950/20 border border-amber-500/20 rounded-xl space-y-2">
-                <div className="flex items-start gap-2 text-[10px] text-amber-300 leading-relaxed">
-                  <Cloud className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="font-bold text-amber-200">¿Deseas acceder desde Incógnito o evitar pérdida de datos?</strong> Inicia sesión con tu cuenta de Google para sincronizar tus contraseñas y citas guardadas en la nube.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onGoogleLogin}
-                  className="w-full py-1.5 bg-[#1E2D4A] hover:bg-[#2A3B5C] text-white font-bold text-[10px] uppercase tracking-wider rounded-lg border border-[#2A3B5C] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Cloud className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-                  <span>Iniciar Sesión con Google</span>
-                </button>
-              </div>
-            )}
+          {/* Nota discreta de bloqueo automático */}
+          <div className="flex items-start gap-2 text-xs text-slate-400 pt-1">
+            <Shield className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              Por seguridad de la información, al cerrar la pestaña o navegador la sesión se bloquea automáticamente.
+            </p>
           </div>
-
         </div>
 
-        <div className="bg-[#0B1120] p-4 text-center border-t border-[#1E2D4A]">
-          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
-            REMAX POWER EXPO • LIMA, PERÚ
+        <div className="bg-[#0B1120] px-6 py-3 text-center border-t border-[#1E2D4A]">
+          <p className="text-xs text-slate-400">
+            RE/MAX Power Expo · Lima, Perú
           </p>
         </div>
-
       </div>
     </div>
   );

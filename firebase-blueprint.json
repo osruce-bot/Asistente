@@ -186,6 +186,22 @@
           "type": "number",
           "description": "Comisión variable estándar por cierre de alquiler (S/ 80)"
         },
+        "historialRmv": {
+          "type": "array",
+          "description": "Historial cronológico de variaciones de RMV y fechas de inicio de vigencia"
+        },
+        "permisosAsistente": {
+          "type": "object",
+          "description": "Permisos operativos configurables dentro de los módulos autorizados para el perfil asistente"
+        },
+        "nombreEmpresa": {
+          "type": "string",
+          "description": "Nombre comercial utilizado en encabezados y boletas"
+        },
+        "rucEmpresa": {
+          "type": "string",
+          "description": "RUC de referencia administrativa"
+        },
         "ownerId": {
           "type": "string",
           "description": "UID de Firebase del usuario configurador"
@@ -259,6 +275,50 @@
         "reciboHonorariosEntregado": {
           "type": "boolean",
           "description": "Indica si se recibió el recibo por honorarios (RHe) emitido por la asistente por el monto pagado"
+        },
+        "sueldoQuincena1": {
+          "type": "number",
+          "description": "Sueldo proporcional calculado para la primera quincena"
+        },
+        "sueldoQuincena2": {
+          "type": "number",
+          "description": "Sueldo proporcional calculado para la segunda quincena"
+        },
+        "tramosAplicados": {
+          "type": "array",
+          "description": "Tramos de vigencia salarial aplicados en el mes comercial de 30 días"
+        },
+        "quincenaProgramada": {
+          "type": "number",
+          "description": "Importe programado para el pago de quincena"
+        },
+        "quincenaPagada": {
+          "type": "number",
+          "description": "Importe efectivamente pagado en quincena"
+        },
+        "quincenaEstado": {
+          "type": "string",
+          "description": "Estado del bloque de quincena: pendiente, parcial o pagado"
+        },
+        "finMesCalculado": {
+          "type": "number",
+          "description": "Importe calculado para el pago de fin de mes"
+        },
+        "finMesPagado": {
+          "type": "number",
+          "description": "Importe efectivamente pagado en fin de mes"
+        },
+        "finMesEstado": {
+          "type": "string",
+          "description": "Estado del bloque de fin de mes: pendiente, parcial o pagado"
+        },
+        "rxhQuincenaEstado": {
+          "type": "string",
+          "description": "Estado del RxH de quincena: pendiente o recibido"
+        },
+        "rxhFinMesEstado": {
+          "type": "string",
+          "description": "Estado del RxH de fin de mes: pendiente o recibido"
         },
         "ownerId": {
           "type": "string",

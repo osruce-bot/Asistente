@@ -3,32 +3,45 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
-import { 
-  FileText, 
-  Coins, 
-  Calendar, 
-  Users, 
-  CreditCard, 
-  CheckCircle2, 
-  XCircle, 
-  Printer, 
-  Download, 
-  Clock, 
+import React, { useState, useMemo } from 'react';
+import {
+  FileText,
+  Coins,
+  Calendar,
+  Users,
+  CheckCircle2,
   AlertCircle,
-  Briefcase,
-  ChevronRight,
-  Info,
-  Trash2,
   Edit2,
+  Trash2,
   Save,
-  Undo2
+  Undo2,
+  ChevronDown,
+  ChevronUp,
+  Receipt,
+  RotateCcw,
+  Download,
+  ShieldAlert,
+  Banknote,
 } from 'lucide-react';
-import { Asistente, Cita, EstadoCierre, ConfigGeneral, LiquidacionMensual, AuditLog } from '../types';
+import {
+  Asistente,
+  Cita,
+  ConfigGeneral,
+  LiquidacionMensual,
+  AuditLog,
+  PagoBloqueEstado,
+  RxhEstado,
+} from '../types';
 import { formatPEN } from '../utils/currency';
 import { exportCitasToPDF } from '../utils/export';
-import { formatToDDMMYYYY } from '../utils/date';
-import { capitalizeWords } from '../utils/string';
+import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
+import { capitalizeWords, maskSensitiveNumber } from '../utils/string';
+import {
+  buildMonthlyPayrollRow,
+  computePagoEstado,
+  MonthlyPayrollRow,
+  round2,
+} from '../utils/payroll';
 
 interface ReportesLiquidacionProps {
   asistentes: Asistente[];
@@ -36,6 +49,7 @@ interface ReportesLiquidacionProps {
   config: ConfigGeneral;
   liquidaciones?: LiquidacionMensual[];
   auditLogs?: AuditLog[];
+  userRole?: 'admin' | 'asistente' | null;
   onLiquidateAppointments: (
     asistenteId: string,
     mes: string,
@@ -43,872 +57,1821 @@ interface ReportesLiquidacionProps {
     sueldoBasico: number,
     totalBonos: number,
     montoAdelanto?: number,
-    reciboAdelantoEntregado?: boolean
+    reciboAdelantoEntregado?: boolean,
+    payrollSnapshot?: Partial<LiquidacionMensual>
   ) => void;
-  onUpdateLiquidacion?: (liq: LiquidacionMensual) => void;
+  onUpdateLiquidacion?: (liq: LiquidacionMensual, customAudit?: Partial<AuditLog>) => void;
   onDeleteLiquidacion?: (liqId: string) => void;
   isSyncing: boolean;
 }
+
+const getPagoBadgeClass = (estado: PagoBloqueEstado) => {
+  switch (estado) {
+    case 'pagado':
+      return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40';
+    case 'parcial':
+      return 'bg-amber-500/15 text-amber-300 border border-amber-500/40';
+    default:
+      return 'bg-slate-500/15 text-slate-300 border border-slate-500/35';
+  }
+};
+
+const getPagoLabel = (estado: PagoBloqueEstado) => {
+  switch (estado) {
+    case 'pagado':
+      return 'Pagado';
+    case 'parcial':
+      return 'Parcial';
+    default:
+      return 'Pendiente';
+  }
+};
+
+const getRxhBadgeClass = (estado: RxhEstado) =>
+  estado === 'recibido'
+    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+    : 'bg-amber-500/15 text-amber-300 border border-amber-500/40';
 
 export default function ReportesLiquidacion({
   asistentes,
   citas,
   config,
   liquidaciones = [],
-  auditLogs = [],
+  userRole = 'admin',
   onLiquidateAppointments,
   onUpdateLiquidacion,
   onDeleteLiquidacion,
-  isSyncing
 }: ReportesLiquidacionProps) {
-  // Month selector (default to current month YYYY-MM)
+  if (userRole !== 'admin') {
+    return (
+      <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-2xl p-8 text-center space-y-2">
+        <ShieldAlert className="w-8 h-8 text-amber-400 mx-auto" />
+        <h3 className="text-base font-bold text-white">Acceso restringido</h3>
+        <p className="text-sm text-slate-400">
+          El módulo de Planilla está disponible exclusivamente para el perfil Administrador.
+        </p>
+      </div>
+    );
+  }
+
+  const todayStr = getLocalDateString();
+
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const d = new Date();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    return `${d.getFullYear()}-${mm}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   });
-
   const [selectedAsistenteId, setSelectedAsistenteId] = useState('TODOS');
-  const [receiptAsistente, setReceiptAsistente] = useState<Asistente | null>(null);
-  const [receiptDetails, setReceiptDetails] = useState<{
-    mes: string;
-    sueldoBasico: number;
-    bonosList: Cita[];
-    totalBonos: number;
-    totalPagar: number;
-    montoAdelantoQuincena?: number;
-    reciboAdelantoEntregado?: boolean;
+  const [expandedTramos, setExpandedTramos] = useState<{ [id: string]: boolean }>({});
+  const [previewRowId, setPreviewRowId] = useState<string | null>(null);
+
+  // Drafts por colaborador para edición administrativa antes de pulsar "Registrar pago" / "Guardar"
+  const [quincenaProgDrafts, setQuincenaProgDrafts] = useState<{ [key: string]: string }>({});
+  const [adelantosDrafts, setAdelantosDrafts] = useState<{ [key: string]: string }>({});
+
+  const [qPagoMontoDrafts, setQPagoMontoDrafts] = useState<{ [key: string]: string }>({});
+  const [qPagoFechaDrafts, setQPagoFechaDrafts] = useState<{ [key: string]: string }>({});
+  const [fPagoMontoDrafts, setFPagoMontoDrafts] = useState<{ [key: string]: string }>({});
+  const [fPagoFechaDrafts, setFPagoFechaDrafts] = useState<{ [key: string]: string }>({});
+
+  const [rxhQEstadoDrafts, setRxhQEstadoDrafts] = useState<{ [key: string]: RxhEstado }>({});
+  const [rxhQFechaDrafts, setRxhQFechaDrafts] = useState<{ [key: string]: string }>({});
+  const [rxhQNumDrafts, setRxhQNumDrafts] = useState<{ [key: string]: string }>({});
+
+  const [rxhFEstadoDrafts, setRxhFEstadoDrafts] = useState<{ [key: string]: RxhEstado }>({});
+  const [rxhFFechaDrafts, setRxhFFechaDrafts] = useState<{ [key: string]: string }>({});
+  const [rxhFNumDrafts, setRxhFNumDrafts] = useState<{ [key: string]: string }>({});
+
+  // Confirmación para liquidación de bonos cerrados
+  const [confirmBonosRow, setConfirmBonosRow] = useState<MonthlyPayrollRow | null>(null);
+  const [notification, setNotification] = useState<{
+    message: string;
+    type: 'success' | 'error';
   } | null>(null);
 
-  // Custom alert/confirm states for iframe compatibility
-  const [confirmLiquidation, setConfirmLiquidation] = useState<{
-    asistente: Asistente;
-    citas: Cita[];
-    sueldo: number;
-    bonos: number;
-  } | null>(null);
-  const [liqMontoAdelanto, setLiqMontoAdelanto] = useState<number>(0);
-  const [liqReciboAdelanto, setLiqReciboAdelanto] = useState<boolean>(false);
-  const [preLiquidationAdvances, setPreLiquidationAdvances] = useState<{[asistenteId: string]: number}>({});
-  const [preLiquidationRecibos, setPreLiquidationRecibos] = useState<{[asistenteId: string]: boolean}>({});
-  const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  // Filtros del historial permanente (6 filtros)
+  const [histFilterAsistente, setHistFilterAsistente] = useState('TODOS');
+  const [histFilterMes, setHistFilterMes] = useState('TODOS');
+  const [histFilterAnio, setHistFilterAnio] = useState('TODOS');
+  const [histFilterBloque, setHistFilterBloque] = useState<'TODOS' | 'QUINCENA' | 'FIN_MES'>('TODOS');
+  const [histFilterPagoEstado, setHistFilterPagoEstado] = useState<'TODOS' | PagoBloqueEstado>('TODOS');
+  const [histFilterRxhEstado, setHistFilterRxhEstado] = useState<'TODOS' | RxhEstado>('TODOS');
 
-  // Inline editing state for liquidations
+  // Edición en historial
   const [editingLiqId, setEditingLiqId] = useState<string | null>(null);
   const [editSueldo, setEditSueldo] = useState<number>(0);
   const [editBonos, setEditBonos] = useState<number>(0);
   const [editAdelanto, setEditAdelanto] = useState<number>(0);
-  const [editReciboAdelanto, setEditReciboAdelanto] = useState<boolean>(false);
   const [editBanco, setEditBanco] = useState<string>('');
   const [editCuenta, setEditCuenta] = useState<string>('');
   const [editCci, setEditCci] = useState<string>('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const startEditing = (liq: LiquidacionMensual) => {
-    setEditingLiqId(liq.id);
-    setEditSueldo(liq.sueldoBasico);
-    setEditBonos(liq.totalBonos);
-    setEditAdelanto(liq.montoAdelantoQuincena || 0);
-    setEditReciboAdelanto(!!liq.reciboAdelantoEntregado);
-    setEditBanco(liq.banco || '');
-    setEditCuenta(liq.numeroCuenta || '');
-    setEditCci(liq.cci || '');
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 4000);
   };
 
-  const cancelEditing = () => {
-    setEditingLiqId(null);
-  };
+  // Colaboradores relevantes en el periodo: todos los activos + inactivos que tengan liquidación o citas en el mes
+  const relevantAsistentes = useMemo(() => {
+    const map = new Map<string, Asistente>();
+    asistentes.forEach((as) => {
+      const hasLiq = liquidaciones.some((l) => l.asistenteId === as.id && l.mes === selectedMonth);
+      const hasCitas = citas.some(
+        (c) => c.asistenteId === as.id && c.fechaCierre?.startsWith(selectedMonth)
+      );
+      if (as.activo || hasLiq || hasCitas) {
+        map.set(as.id, as);
+      }
+    });
+    return Array.from(map.values());
+  }, [asistentes, liquidaciones, citas, selectedMonth]);
 
-  const saveEditing = (liq: LiquidacionMensual) => {
-    if (onUpdateLiquidacion) {
-      onUpdateLiquidacion({
-        ...liq,
-        sueldoBasico: editSueldo,
-        totalBonos: editBonos,
-        montoAdelantoQuincena: editAdelanto,
-        reciboAdelantoEntregado: editReciboAdelanto,
-        montoTotal: editSueldo + editBonos - editAdelanto,
-        banco: editBanco,
-        numeroCuenta: editCuenta,
-        cci: editCci
+  const payrollRows = useMemo<MonthlyPayrollRow[]>(() => {
+    return relevantAsistentes
+      .filter((as) => selectedAsistenteId === 'TODOS' || as.id === selectedAsistenteId)
+      .map((as) => {
+        const existingLiq = liquidaciones.find(
+          (l) => l.asistenteId === as.id && l.mes === selectedMonth
+        );
+        return buildMonthlyPayrollRow(as, selectedMonth, citas, config, existingLiq);
       });
-      setNotification({ message: 'Registro de liquidación actualizado con éxito', type: 'success' });
-      setTimeout(() => setNotification(null), 3000);
-    }
-    setEditingLiqId(null);
-  };
+  }, [relevantAsistentes, selectedAsistenteId, liquidaciones, selectedMonth, citas, config]);
 
-  const handleDeleteClick = (liqId: string) => {
-    setConfirmDeleteId(liqId);
-  };
+  // Resumen superior (8 tarjetas)
+  const periodSummary = useMemo(() => {
+    let totalRemuneraciones = 0;
+    let totalBonos = 0;
+    let totalQuincena = 0;
+    let totalFinMes = 0;
+    let totalPagado = 0;
+    let saldoPendiente = 0;
+    let pagosPendientesCount = 0;
+    let rxhPendientesCount = 0;
 
-  const cancelDelete = () => {
-    setConfirmDeleteId(null);
-  };
+    payrollRows.forEach((r) => {
+      totalRemuneraciones = round2(totalRemuneraciones + r.sueldoBase);
+      totalBonos = round2(totalBonos + r.totalBonos);
+      totalQuincena = round2(totalQuincena + r.quincenaProgramada);
+      totalFinMes = round2(totalFinMes + r.finMesCalculado);
+      totalPagado = round2(totalPagado + r.totalPagado);
+      saldoPendiente = round2(saldoPendiente + r.saldoPendiente);
 
-  const confirmDelete = (liqId: string) => {
-    if (onDeleteLiquidacion) {
-      onDeleteLiquidacion(liqId);
-      setNotification({ message: 'Registro de liquidación eliminado con éxito', type: 'success' });
-      setTimeout(() => setNotification(null), 3000);
-    }
-    setConfirmDeleteId(null);
-  };
-
-  // Filter active assistants
-  const activeAsistentes = asistentes.filter(as => as.activo);
-
-  // Group calculations by assistant for the selected month
-  const calculatePayrollForAssistant = (asistente: Asistente) => {
-    // A closed appointment belongs to this selectedMonth if its fechaCierre starts with selectedMonth (e.g. YYYY-MM)
-    const assistantCitas = citas.filter(c => 
-      c.asistenteId === asistente.id &&
-      c.fechaCierre && 
-      c.fechaCierre.startsWith(selectedMonth)
-    );
-
-    const closedCitas = assistantCitas.filter(c => c.estadoCierre === EstadoCierre.CERRADO);
-    const liquidatedCitas = assistantCitas.filter(c => c.estadoCierre === EstadoCierre.LIQUIDADO);
-
-    const closedBonosSum = closedCitas.reduce((sum, c) => sum + c.montoBono, 0);
-    const liquidatedBonosSum = liquidatedCitas.reduce((sum, c) => sum + c.montoBono, 0);
+      if (r.quincenaProgramada > 0 && r.quincenaEstado !== 'pagado') {
+        pagosPendientesCount += 1;
+      }
+      if (r.finMesCalculado > 0 && r.finMesEstado !== 'pagado') {
+        pagosPendientesCount += 1;
+      }
+      if ((r.quincenaProgramada > 0 || r.quincenaPagada > 0) && r.rxhQuincenaEstado === 'pendiente') {
+        rxhPendientesCount += 1;
+      }
+      if ((r.finMesCalculado > 0 || r.finMesPagado > 0) && r.rxhFinMesEstado === 'pendiente') {
+        rxhPendientesCount += 1;
+      }
+    });
 
     return {
-      sueldoBasico: asistente.sueldoBasico,
-      closedCitas,
-      liquidatedCitas,
-      pendingBonosAmount: closedBonosSum,
-      liquidatedBonosAmount: liquidatedBonosSum,
-      totalPendingToPay: asistente.sueldoBasico + closedBonosSum,
-      totalLiquidatedPaid: asistente.sueldoBasico + liquidatedBonosSum,
+      totalRemuneraciones,
+      totalBonos,
+      totalQuincena,
+      totalFinMes,
+      totalPagado,
+      saldoPendiente,
+      pagosPendientesCount,
+      rxhPendientesCount,
+    };
+  }, [payrollRows]);
+
+  const draftKey = (asId: string) => `${asId}_${selectedMonth}`;
+
+  // Construye un objeto LiquidacionMensual completo y compatible a partir de una fila + parches
+  const buildUpdatedLiqFromRow = (
+    row: MonthlyPayrollRow,
+    patch: Partial<LiquidacionMensual>
+  ): LiquidacionMensual => {
+    const base = row.existingLiq;
+    const liqId = base?.id || `liq-${row.asistente.id}-${selectedMonth}`;
+
+    const qProg = patch.quincenaProgramada ?? row.quincenaProgramada;
+    const qPag = patch.quincenaPagada ?? row.quincenaPagada;
+    const qEst = patch.quincenaEstado ?? computePagoEstado(qProg, qPag);
+    const qFecha = patch.quincenaFechaPago ?? row.quincenaFechaPago;
+
+    const adelantos = patch.adelantosAdicionales ?? row.adelantosAdicionales;
+    const fCalc =
+      patch.finMesCalculado ??
+      round2(Math.max(0, row.totalMensual - adelantos - qProg));
+    const fPag = patch.finMesPagado ?? row.finMesPagado;
+    const fEst = patch.finMesEstado ?? computePagoEstado(fCalc, fPag);
+    const fFecha = patch.finMesFechaPago ?? row.finMesFechaPago;
+
+    const rxhQEst = patch.rxhQuincenaEstado ?? row.rxhQuincenaEstado;
+    const rxhFEst = patch.rxhFinMesEstado ?? row.rxhFinMesEstado;
+
+    const overallEstado: 'PENDIENTE' | 'PAGADO' =
+      qEst === 'pagado' && fEst === 'pagado' ? 'PAGADO' : 'PENDIENTE';
+
+    return {
+      id: liqId,
+      asistenteId: row.asistente.id,
+      asistenteNombre: row.asistente.nombreCompleto,
+      mes: selectedMonth,
+      sueldoBasico: row.sueldoBase,
+      totalBonos: row.totalBonos,
+      montoTotal: fCalc,
+      fechaPago: fFecha || base?.fechaPago || todayStr,
+      estado: overallEstado,
+      citasLiquidadasIds: base?.citasLiquidadasIds || row.liquidatedCitas.map((c) => c.id),
+      banco: base?.banco || row.asistente.banco || '--',
+      numeroCuenta: base?.numeroCuenta || row.asistente.numeroCuenta || '--',
+      cci: base?.cci || row.asistente.cci || '--',
+
+      // Campos heredados sincronizados
+      montoAdelantoQuincena: qPag,
+      reciboAdelantoEntregado: rxhQEst === 'recibido',
+      fechaPagoAdelanto: qFecha || base?.fechaPagoAdelanto || '',
+      estadoAdelanto: qPag > 0 ? 'PAGADO' : 'PENDIENTE',
+      reciboHonorariosEntregado: rxhFEst === 'recibido',
+
+      // Campos dinámicos
+      cerradaHistorica: row.esCerradaHistorica,
+      sueldoQuincena1: row.sueldoQ1,
+      sueldoQuincena2: row.sueldoQ2,
+      tramosAplicados: row.tramos,
+      bonosVenta: row.bonosVenta,
+      bonosAlquiler: row.bonosAlquiler,
+      adelantosAdicionales: adelantos,
+
+      quincenaProgramada: qProg,
+      quincenaPagada: qPag,
+      quincenaEstado: qEst,
+      quincenaFechaPago: qFecha,
+
+      finMesCalculado: fCalc,
+      finMesPagado: fPag,
+      finMesEstado: fEst,
+      finMesFechaPago: fFecha,
+
+      rxhQuincenaEstado: rxhQEst,
+      rxhQuincenaFecha: patch.rxhQuincenaFecha ?? row.rxhQuincenaFecha,
+      rxhQuincenaNumero: patch.rxhQuincenaNumero ?? row.rxhQuincenaNumero,
+      rxhFinMesEstado: rxhFEst,
+      rxhFinMesFecha: patch.rxhFinMesFecha ?? row.rxhFinMesFecha,
+      rxhFinMesNumero: patch.rxhFinMesNumero ?? row.rxhFinMesNumero,
     };
   };
 
-  // Compile full payroll for all active assistants
-  const payrollList = activeAsistentes.map(as => {
-    const calcs = calculatePayrollForAssistant(as);
-    return {
-      asistente: as,
-      ...calcs
-    };
-  }).filter(p => selectedAsistenteId === 'TODOS' || p.asistente.id === selectedAsistenteId);
+  // Ajustar monto programado de quincena y adelantos
+  const handleSaveQuincenaProgramada = (row: MonthlyPayrollRow, newProgramado: number) => {
+    if (!onUpdateLiquidacion || row.esCerradaHistorica) return;
+    const clampedProg = round2(Math.max(0, Math.min(newProgramado, row.totalMensual - row.adelantosAdicionales)));
+    const newFinMesCalc = round2(Math.max(0, row.totalMensual - row.adelantosAdicionales - clampedProg));
 
-  // Sync virtual pay stub details reactively
-  useEffect(() => {
-    if (receiptAsistente) {
-      const calcs = calculatePayrollForAssistant(receiptAsistente);
-      const combinedCitas = [...calcs.closedCitas, ...calcs.liquidatedCitas];
-      
-      const existingLiq = liquidaciones.find(l => l.asistenteId === receiptAsistente.id && l.mes === selectedMonth);
-      const adelanto = existingLiq ? (existingLiq.montoAdelantoQuincena || 0) : (preLiquidationAdvances[receiptAsistente.id] || 0);
-      const reciboEntregado = existingLiq ? !!existingLiq.reciboAdelantoEntregado : !!preLiquidationRecibos[receiptAsistente.id];
-      
-      setReceiptDetails({
-        mes: selectedMonth,
-        sueldoBasico: receiptAsistente.sueldoBasico,
-        bonosList: combinedCitas,
-        totalBonos: calcs.pendingBonosAmount + calcs.liquidatedBonosAmount,
-        totalPagar: receiptAsistente.sueldoBasico + calcs.pendingBonosAmount + calcs.liquidatedBonosAmount - adelanto,
-        montoAdelantoQuincena: adelanto,
-        reciboAdelantoEntregado: reciboEntregado
+    const updated = buildUpdatedLiqFromRow(row, {
+      quincenaProgramada: clampedProg,
+      quincenaEstado: computePagoEstado(clampedProg, row.quincenaPagada),
+      finMesCalculado: newFinMesCalc,
+      finMesEstado: computePagoEstado(newFinMesCalc, row.finMesPagado),
+    });
+
+    onUpdateLiquidacion(updated, {
+      action: 'PAGO_PLANILLA',
+      details: `Se ajustó la quincena programada a ${formatPEN(clampedProg)} para ${row.asistente.nombreCompleto} (${selectedMonth}). Nuevo saldo fin de mes: ${formatPEN(newFinMesCalc)}.`,
+      monto: clampedProg,
+    });
+    showToast(`Quincena programada actualizada a ${formatPEN(clampedProg)}. Saldo fin de mes recalculado.`);
+  };
+
+  const handleSaveAdelantoAdicional = (row: MonthlyPayrollRow, monto: number) => {
+    if (!onUpdateLiquidacion || row.esCerradaHistorica) return;
+    const clean = round2(Math.max(0, Math.min(monto, row.totalMensual)));
+    const newFinMesCalc = round2(Math.max(0, row.totalMensual - clean - row.quincenaProgramada));
+
+    const updated = buildUpdatedLiqFromRow(row, {
+      adelantosAdicionales: clean,
+      finMesCalculado: newFinMesCalc,
+      finMesEstado: computePagoEstado(newFinMesCalc, row.finMesPagado),
+    });
+
+    onUpdateLiquidacion(updated, {
+      action: 'PAGO_PLANILLA',
+      details: `Se actualizaron adelantos adicionales a ${formatPEN(clean)} para ${row.asistente.nombreCompleto} (${selectedMonth}).`,
+      monto: clean,
+    });
+    showToast(`Adelantos adicionales actualizados a ${formatPEN(clean)}.`);
+  };
+
+  // Registro administrativo de pago (Quincena o Fin de Mes) evitando duplicados/excesos
+  const handleRegisterBlockPayment = (
+    row: MonthlyPayrollRow,
+    block: 'quincena' | 'fin_mes',
+    amountInput: number,
+    dateInput: string
+  ) => {
+    if (!onUpdateLiquidacion || row.esCerradaHistorica) return;
+    const key = draftKey(row.asistente.id);
+
+    const calcAmount = block === 'quincena' ? row.quincenaProgramada : row.finMesCalculado;
+    const currentPaid = block === 'quincena' ? row.quincenaPagada : row.finMesPagado;
+    const currentEstado = block === 'quincena' ? row.quincenaEstado : row.finMesEstado;
+    const cleanAmount = round2(Math.max(0, amountInput));
+    const effectiveDate = dateInput || todayStr;
+
+    if (cleanAmount <= 0 && currentPaid === 0) {
+      showToast('Ingrese un importe mayor a S/ 0.00 para registrar el pago.', 'error');
+      return;
+    }
+
+    if (cleanAmount > calcAmount + 0.01) {
+      showToast(
+        `El monto ingresado (${formatPEN(cleanAmount)}) supera el importe calculado (${formatPEN(calcAmount)}). Ajuste primero el monto programado si corresponde.`,
+        'error'
+      );
+      return;
+    }
+
+    if (currentEstado === 'pagado' && round2(currentPaid) === cleanAmount) {
+      showToast(
+        `El pago de ${block === 'quincena' ? 'quincena' : 'fin de mes'} ya fue registrado por el monto total.`,
+        'error'
+      );
+      return;
+    }
+
+    const newEstado = computePagoEstado(calcAmount, cleanAmount);
+    const patch: Partial<LiquidacionMensual> =
+      block === 'quincena'
+        ? {
+            quincenaPagada: cleanAmount,
+            quincenaEstado: newEstado,
+            quincenaFechaPago: effectiveDate,
+            montoAdelantoQuincena: cleanAmount,
+            fechaPagoAdelanto: effectiveDate,
+          }
+        : {
+            finMesPagado: cleanAmount,
+            finMesEstado: newEstado,
+            finMesFechaPago: effectiveDate,
+            fechaPago: effectiveDate,
+          };
+
+    const updated = buildUpdatedLiqFromRow(row, patch);
+
+    onUpdateLiquidacion(updated, {
+      action: 'PAGO_PLANILLA',
+      details: `Registro administrativo de pago (${block === 'quincena' ? 'Quincena' : 'Fin de mes'}) para ${row.asistente.nombreCompleto} (${selectedMonth}): ${formatPEN(cleanAmount)} (${getPagoLabel(newEstado)}) con fecha ${effectiveDate}.`,
+      monto: cleanAmount,
+    });
+
+    if (block === 'quincena') {
+      setQPagoMontoDrafts((p) => {
+        const copy = { ...p };
+        delete copy[key];
+        return copy;
       });
     } else {
-      setReceiptDetails(null);
+      setFPagoMontoDrafts((p) => {
+        const copy = { ...p };
+        delete copy[key];
+        return copy;
+      });
     }
-  }, [receiptAsistente, liquidaciones, preLiquidationAdvances, preLiquidationRecibos, selectedMonth, citas]);
 
-  // Save or Update Adelanto de Quincena explicitly
-  const handleSaveAdelanto = (asistente: Asistente, monto: number, reciboEntregado: boolean) => {
-    const existingLiq = liquidaciones.find(l => l.asistenteId === asistente.id && l.mes === selectedMonth);
-    const liqId = existingLiq?.id || `liq-${asistente.id}-${selectedMonth}`;
+    showToast(
+      `Pago de ${block === 'quincena' ? 'quincena' : 'fin de mes'} registrado: ${formatPEN(cleanAmount)} (${getPagoLabel(newEstado)}).`
+    );
+  };
 
-    const newLiq: LiquidacionMensual = {
-      id: liqId,
-      asistenteId: asistente.id,
-      asistenteNombre: asistente.nombreCompleto,
-      mes: selectedMonth,
-      sueldoBasico: asistente.sueldoBasico,
-      totalBonos: existingLiq?.totalBonos || 0,
-      montoAdelantoQuincena: monto,
-      reciboAdelantoEntregado: reciboEntregado,
-      fechaPagoAdelanto: existingLiq?.fechaPagoAdelanto || new Date().toISOString().split('T')[0],
-      estadoAdelanto: monto > 0 ? 'PAGADO' : 'PENDIENTE',
-      montoTotal: (existingLiq?.sueldoBasico || asistente.sueldoBasico) + (existingLiq?.totalBonos || 0) - monto,
-      fechaPago: existingLiq?.fechaPago || new Date().toISOString().split('T')[0],
-      estado: existingLiq?.estado || 'PENDIENTE',
-      citasLiquidadasIds: existingLiq?.citasLiquidadasIds || [],
-      banco: existingLiq?.banco || asistente.banco || '--',
-      numeroCuenta: existingLiq?.numeroCuenta || asistente.numeroCuenta || '--',
-      cci: existingLiq?.cci || asistente.cci || '--',
-      reciboHonorariosEntregado: existingLiq?.reciboHonorariosEntregado || false
+  // Control RxH independiente
+  const handleSaveRxhBlock = (
+    row: MonthlyPayrollRow,
+    block: 'quincena' | 'fin_mes',
+    estado: RxhEstado,
+    fecha: string,
+    numero: string
+  ) => {
+    if (!onUpdateLiquidacion) return;
+    const cleanNum = numero.trim();
+    const cleanDate = estado === 'recibido' ? fecha || todayStr : fecha;
+
+    const patch: Partial<LiquidacionMensual> =
+      block === 'quincena'
+        ? {
+            rxhQuincenaEstado: estado,
+            rxhQuincenaFecha: cleanDate,
+            rxhQuincenaNumero: cleanNum,
+            reciboAdelantoEntregado: estado === 'recibido',
+          }
+        : {
+            rxhFinMesEstado: estado,
+            rxhFinMesFecha: cleanDate,
+            rxhFinMesNumero: cleanNum,
+            reciboHonorariosEntregado: estado === 'recibido',
+          };
+
+    const updated = buildUpdatedLiqFromRow(row, patch);
+    onUpdateLiquidacion(updated, {
+      action: 'ENTREGA_RHE',
+      details: `Control RxH ${block === 'quincena' ? 'Quincena' : 'Fin de mes'} actualizado a "${estado === 'recibido' ? 'Recibido' : 'Pendiente'}"${cleanNum ? ` (N° ${cleanNum})` : ''} para ${row.asistente.nombreCompleto} (${selectedMonth}).`,
+      monto: block === 'quincena' ? row.quincenaPagada : row.finMesPagado,
+    });
+    showToast(
+      `Control RxH (${block === 'quincena' ? 'Quincena' : 'Fin de mes'}) guardado como ${
+        estado === 'recibido' ? 'Recibido' : 'Pendiente'
+      }.`
+    );
+  };
+
+  // Liquidación formal de bonos cerrados
+  const executeBonosLiquidation = () => {
+    if (!confirmBonosRow) return;
+    const row = confirmBonosRow;
+    const ids = row.closedCitas.map((c) => c.id);
+    const snapshot: Partial<LiquidacionMensual> = {
+      sueldoQuincena1: row.sueldoQ1,
+      sueldoQuincena2: row.sueldoQ2,
+      tramosAplicados: row.tramos,
+      bonosVenta: row.bonosVenta,
+      bonosAlquiler: row.bonosAlquiler,
+      adelantosAdicionales: row.adelantosAdicionales,
+      quincenaProgramada: row.quincenaProgramada,
+      quincenaPagada: row.quincenaPagada,
+      quincenaEstado: row.quincenaEstado,
+      quincenaFechaPago: row.quincenaFechaPago,
+      finMesCalculado: row.finMesCalculado,
+      finMesPagado: row.finMesPagado,
+      finMesEstado: row.finMesEstado,
+      finMesFechaPago: row.finMesFechaPago,
+      rxhQuincenaEstado: row.rxhQuincenaEstado,
+      rxhQuincenaFecha: row.rxhQuincenaFecha,
+      rxhQuincenaNumero: row.rxhQuincenaNumero,
+      rxhFinMesEstado: row.rxhFinMesEstado,
+      rxhFinMesFecha: row.rxhFinMesFecha,
+      rxhFinMesNumero: row.rxhFinMesNumero,
     };
 
-    if (onUpdateLiquidacion) {
-      onUpdateLiquidacion(newLiq);
-    }
-
-    setPreLiquidationAdvances(prev => ({ ...prev, [asistente.id]: monto }));
-    setPreLiquidationRecibos(prev => ({ ...prev, [asistente.id]: reciboEntregado }));
-
-    setNotification({
-      message: `Adelanto de quincena por ${formatPEN(monto)} registrado y guardado para ${asistente.nombreCompleto}.`,
-      type: 'success'
-    });
-    setTimeout(() => setNotification(null), 3500);
-  };
-
-  // Handle Action: Process Payment / Liquidate for a specific assistant
-  const handleLiquidate = (as: Asistente, closedCitas: Cita[], sueldo: number, bonos: number) => {
-    const existingLiq = liquidaciones.find(l => l.asistenteId === as.id && l.mes === selectedMonth);
-    const initialAdelanto = existingLiq?.montoAdelantoQuincena !== undefined 
-      ? existingLiq.montoAdelantoQuincena 
-      : (preLiquidationAdvances[as.id] || 0);
-    const initialRecibo = existingLiq?.reciboAdelantoEntregado !== undefined 
-      ? !!existingLiq.reciboAdelantoEntregado 
-      : !!preLiquidationRecibos[as.id];
-
-    setLiqMontoAdelanto(initialAdelanto);
-    setLiqReciboAdelanto(initialRecibo);
-    setConfirmLiquidation({
-      asistente: as,
-      citas: closedCitas,
-      sueldo,
-      bonos
-    });
-  };
-
-  const executeLiquidation = () => {
-    if (!confirmLiquidation) return;
-    try {
-      const { asistente, citas: closedCitas, sueldo, bonos } = confirmLiquidation;
-      const ids = closedCitas.map(c => c.id);
-      onLiquidateAppointments(asistente.id, selectedMonth, ids, sueldo, bonos, liqMontoAdelanto, liqReciboAdelanto);
-      setConfirmLiquidation(null);
-      setNotification({
-        message: `¡Liquidación registrada de forma exitosa para ${asistente.nombreCompleto}!`,
-        type: 'success'
-      });
-      setTimeout(() => setNotification(null), 4000);
-    } catch (err) {
-      console.error('Error al liquidar planilla:', err);
-      setNotification({
-        message: 'Ocurrió un inconveniente al procesar la liquidación. Inténtalo de nuevo.',
-        type: 'error'
-      });
-      setTimeout(() => setNotification(null), 5000);
-    }
-  };
-
-  // Generate Receipt Modal view
-  const handleShowReceipt = (as: Asistente) => {
-    setReceiptAsistente(as);
-  };
-
-  const handlePrintReceipt = () => {
-    window.print();
-  };
-
-  const handleDownloadPdf = async () => {
-    if (!receiptAsistente || !receiptDetails) return;
-    
-    await exportCitasToPDF(
-      receiptDetails.bonosList,
-      receiptDetails.mes,
-      receiptAsistente,
-      {
-        sueldoBasico: receiptDetails.sueldoBasico,
-        totalBonos: receiptDetails.totalBonos,
-        totalPagar: receiptDetails.totalPagar,
-        montoAdelantoQuincena: receiptDetails.montoAdelantoQuincena
-      }
+    onLiquidateAppointments(
+      row.asistente.id,
+      selectedMonth,
+      ids,
+      row.sueldoBase,
+      row.totalBonos,
+      row.quincenaPagada,
+      row.rxhQuincenaEstado === 'recibido',
+      snapshot
+    );
+    setConfirmBonosRow(null);
+    showToast(
+      `Bonos cerrados liquidados para ${row.asistente.nombreCompleto}. Las citas pasaron a estado Liquidado.`
     );
   };
 
-  const handleDownloadPastPdf = async (liq: LiquidacionMensual) => {
-    const as = asistentes.find(a => a.id === liq.asistenteId);
-    if (!as) return;
-
-    // Filter citas that were liquidated in this period
-    const liquidatedCitas = citas.filter(c => liq.citasLiquidadasIds?.includes(c.id));
-
-    await exportCitasToPDF(
-      liquidatedCitas,
-      liq.mes,
-      as,
-      {
-        sueldoBasico: liq.sueldoBasico,
-        totalBonos: liq.totalBonos,
-        totalPagar: liq.montoTotal,
-        montoAdelantoQuincena: liq.montoAdelantoQuincena
-      }
-    );
+  // Descargas de boleta y TXT
+  const handleDownloadRowPdf = async (row: MonthlyPayrollRow) => {
+    const combinedCitas = [...row.closedCitas, ...row.liquidatedCitas];
+    await exportCitasToPDF(combinedCitas, selectedMonth, row.asistente, {
+      sueldoBasico: row.sueldoBase,
+      totalBonos: row.totalBonos,
+      totalPagar: row.finMesCalculado,
+      montoAdelantoQuincena: row.quincenaPagada,
+      sueldoQ1: row.sueldoQ1,
+      sueldoQ2: row.sueldoQ2,
+      tramosAplicados: row.tramos,
+      bonosVenta: row.bonosVenta,
+      bonosAlquiler: row.bonosAlquiler,
+      adelantosAdicionales: row.adelantosAdicionales,
+      quincenaProgramada: row.quincenaProgramada,
+      quincenaPagada: row.quincenaPagada,
+      quincenaFechaPago: row.quincenaFechaPago,
+      finMesCalculado: row.finMesCalculado,
+      finMesPagado: row.finMesPagado,
+      finMesFechaPago: row.finMesFechaPago,
+      saldoPendiente: row.saldoPendiente,
+      rxhQuincena:
+        row.rxhQuincenaEstado === 'recibido'
+          ? `Recibido${row.rxhQuincenaNumero ? ` (${row.rxhQuincenaNumero})` : ''}`
+          : 'Pendiente',
+      rxhFinMes:
+        row.rxhFinMesEstado === 'recibido'
+          ? `Recibido${row.rxhFinMesNumero ? ` (${row.rxhFinMesNumero})` : ''}`
+          : 'Pendiente',
+    });
   };
 
-  const handleDownloadTxtTransfer = () => {
-    if (!receiptAsistente || !receiptDetails) return;
-    
-    // Generate simple bank transfer instruction format
+  const handleDownloadTxt = (row: MonthlyPayrollRow) => {
+    const as = row.asistente;
     const content = `========================================================
-SOLICITUD DE TRANSFERENCIA BANCARIA - OSCAR RUSSO (RUC: 10077932823)
+HOJA DE PLANILLA ADMINISTRATIVA - OSCAR RUSSO (RUC: 10077932823)
 ========================================================
-FECHA DE SOLICITUD: ${new Date().toISOString().split('T')[0]}
-MES LIQUIDADO: ${receiptDetails.mes}
+FECHA DE EMISIÓN: ${todayStr}
+PERIODO MENSUAL:  ${selectedMonth}
 --------------------------------------------------------
-BENEFICIARIO: ${receiptAsistente.nombreCompleto}
-DNI: ${receiptAsistente.dni}
-CARGO: ${receiptAsistente.cargo}
-BANCO: ${receiptAsistente.banco}
-TIPO CUENTA: ${receiptAsistente.tipoCuenta}
-NÚMERO DE CUENTA: ${receiptAsistente.numeroCuenta}
-CCI: ${receiptAsistente.cci || 'No registrado'}
+COLABORADOR:      ${as.nombreCompleto}
+DNI:              ${as.dni}
+CARGO:            ${as.cargo}
+BANCO:            ${as.banco} (${as.tipoCuenta})
+NÚMERO DE CUENTA: ${as.numeroCuenta}
+CCI:              ${as.cci || 'No registrado'}
 --------------------------------------------------------
-DETALLE DEL ABONO:
-Sueldo Fijo Mensual (RMV): S/. ${receiptDetails.sueldoBasico.toFixed(2)}
-Bonos de Cita Lograda:     S/. ${receiptDetails.totalBonos.toFixed(2)}
-Adelanto de Quincena:      S/. -${(receiptDetails.montoAdelantoQuincena || 0).toFixed(2)}
-========================================================
-MONTO NETO A TRANSFERIR:   S/. ${receiptDetails.totalPagar.toFixed(2)}
+DETALLE MENSUAL:
+Días comerciales computados:  ${row.diasComputados} día(s)
+Sueldo Base Calculado:       ${formatPEN(row.sueldoBase)} (Q1: ${formatPEN(row.sueldoQ1)} | Q2: ${formatPEN(row.sueldoQ2)})
+Bonos por Venta:             ${formatPEN(row.bonosVenta)}
+Bonos por Alquiler:          ${formatPEN(row.bonosAlquiler)}
+Adelantos Adicionales:      -${formatPEN(row.adelantosAdicionales)}
+Total Mensual:               ${formatPEN(row.totalMensual)}
+--------------------------------------------------------
+TRAMOS APLICADOS:
+${row.tramos.length > 0 ? row.tramos.map((t) => `- ${t.quincena === 1 ? '1ra Q' : '2da Q'} | Días ${t.desdeDia}..${t.hastaDia} (${t.dias} d.) | RMV ${formatPEN(t.rmv)} -> ${formatPEN(t.monto)}`).join('\n') : '- Sin días computados en el periodo'}
+--------------------------------------------------------
+QUINCENA:   Calc ${formatPEN(row.quincenaProgramada)} | Pagado ${formatPEN(row.quincenaPagada)} (${getPagoLabel(row.quincenaEstado)})
+FIN DE MES: Calc ${formatPEN(row.finMesCalculado)} | Pagado ${formatPEN(row.finMesPagado)} (${getPagoLabel(row.finMesEstado)})
+SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
 ========================================================
 `;
-    
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `transferencia_${receiptAsistente.nombreCompleto.replace(/\s+/g, '_')}_${receiptDetails.mes}.txt`;
+    link.download = `planilla_${as.nombreCompleto.replace(/\s+/g, '_')}_${selectedMonth}.txt`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
+  const handleDownloadPastPdf = async (liq: LiquidacionMensual) => {
+    const as = asistentes.find((a) => a.id === liq.asistenteId) || {
+      id: liq.asistenteId,
+      nombreCompleto: liq.asistenteNombre,
+      dni: '--',
+      celular: '--',
+      correo: '--',
+      banco: liq.banco,
+      tipoCuenta: '--',
+      numeroCuenta: liq.numeroCuenta,
+      cci: liq.cci,
+      fechaIngreso: '',
+      cargo: 'Colaborador',
+      sueldoBasico: liq.sueldoBasico,
+      activo: true,
+    };
+    const liquidatedCitas = citas.filter(
+      (c) =>
+        liq.citasLiquidadasIds?.includes(c.id) ||
+        (c.asistenteId === liq.asistenteId && c.fechaCierre?.startsWith(liq.mes))
+    );
+
+    const row = buildMonthlyPayrollRow(as, liq.mes, citas, config, liq);
+
+    await exportCitasToPDF(liquidatedCitas, liq.mes, as, {
+      sueldoBasico: liq.sueldoBasico,
+      totalBonos: liq.totalBonos,
+      totalPagar: liq.montoTotal,
+      montoAdelantoQuincena: liq.montoAdelantoQuincena,
+      sueldoQ1: row.sueldoQ1,
+      sueldoQ2: row.sueldoQ2,
+      tramosAplicados: row.tramos,
+      bonosVenta: row.bonosVenta,
+      bonosAlquiler: row.bonosAlquiler,
+      adelantosAdicionales: row.adelantosAdicionales,
+      quincenaProgramada: row.quincenaProgramada,
+      quincenaPagada: row.quincenaPagada,
+      quincenaFechaPago: row.quincenaFechaPago,
+      finMesCalculado: row.finMesCalculado,
+      finMesPagado: row.finMesPagado,
+      finMesFechaPago: row.finMesFechaPago,
+      saldoPendiente: row.saldoPendiente,
+      rxhQuincena: row.rxhQuincenaEstado === 'recibido' ? 'Recibido' : 'Pendiente',
+      rxhFinMes: row.rxhFinMesEstado === 'recibido' ? 'Recibido' : 'Pendiente',
+    });
+  };
+
+  // Años disponibles para filtro de historial
+  const availableYears = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear())]);
+    liquidaciones.forEach((l) => {
+      if (l.mes && l.mes.length >= 4) years.add(l.mes.slice(0, 4));
+    });
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [liquidaciones]);
+
+  // Historial filtrado (6 criterios)
+  const filteredHistory = useMemo(() => {
+    return [...liquidaciones]
+      .sort((a, b) => b.mes.localeCompare(a.mes))
+      .filter((liq) => {
+        if (histFilterAsistente !== 'TODOS' && liq.asistenteId !== histFilterAsistente) return false;
+        if (histFilterAnio !== 'TODOS' && !liq.mes.startsWith(histFilterAnio)) return false;
+        if (histFilterMes !== 'TODOS' && liq.mes.slice(5, 7) !== histFilterMes) return false;
+
+        const qProg = liq.quincenaProgramada ?? round2(liq.montoAdelantoQuincena || 0);
+        const qPag = liq.quincenaPagada ?? round2(liq.montoAdelantoQuincena || 0);
+        const qEst: PagoBloqueEstado = liq.quincenaEstado || computePagoEstado(qProg, qPag);
+
+        const fCalc = liq.finMesCalculado ?? round2(liq.montoTotal);
+        const fPag =
+          liq.finMesPagado ?? (liq.estado === 'PAGADO' ? round2(liq.montoTotal) : 0);
+        const fEst: PagoBloqueEstado = liq.finMesEstado || computePagoEstado(fCalc, fPag);
+
+        const rxhQEst: RxhEstado =
+          liq.rxhQuincenaEstado || (liq.reciboAdelantoEntregado ? 'recibido' : 'pendiente');
+        const rxhFEst: RxhEstado =
+          liq.rxhFinMesEstado || (liq.reciboHonorariosEntregado ? 'recibido' : 'pendiente');
+
+        if (histFilterBloque === 'QUINCENA' && qProg <= 0 && qPag <= 0) return false;
+        if (histFilterBloque === 'FIN_MES' && fCalc <= 0 && fPag <= 0) return false;
+
+        if (histFilterPagoEstado !== 'TODOS') {
+          if (histFilterBloque === 'QUINCENA' && qEst !== histFilterPagoEstado) return false;
+          if (histFilterBloque === 'FIN_MES' && fEst !== histFilterPagoEstado) return false;
+          if (
+            histFilterBloque === 'TODOS' &&
+            qEst !== histFilterPagoEstado &&
+            fEst !== histFilterPagoEstado
+          ) {
+            return false;
+          }
+        }
+
+        if (histFilterRxhEstado !== 'TODOS') {
+          if (histFilterBloque === 'QUINCENA' && rxhQEst !== histFilterRxhEstado) return false;
+          if (histFilterBloque === 'FIN_MES' && rxhFEst !== histFilterRxhEstado) return false;
+          if (
+            histFilterBloque === 'TODOS' &&
+            rxhQEst !== histFilterRxhEstado &&
+            rxhFEst !== histFilterRxhEstado
+          ) {
+            return false;
+          }
+        }
+
+        return true;
+      });
+  }, [
+    liquidaciones,
+    histFilterAsistente,
+    histFilterMes,
+    histFilterAnio,
+    histFilterBloque,
+    histFilterPagoEstado,
+    histFilterRxhEstado,
+  ]);
+
+  const hasHistoryFilters =
+    histFilterAsistente !== 'TODOS' ||
+    histFilterMes !== 'TODOS' ||
+    histFilterAnio !== 'TODOS' ||
+    histFilterBloque !== 'TODOS' ||
+    histFilterPagoEstado !== 'TODOS' ||
+    histFilterRxhEstado !== 'TODOS';
+
+  const clearHistoryFilters = () => {
+    setHistFilterAsistente('TODOS');
+    setHistFilterMes('TODOS');
+    setHistFilterAnio('TODOS');
+    setHistFilterBloque('TODOS');
+    setHistFilterPagoEstado('TODOS');
+    setHistFilterRxhEstado('TODOS');
+  };
+
+  // Edición de fila histórica
+  const startEditing = (liq: LiquidacionMensual) => {
+    setEditingLiqId(liq.id);
+    setEditSueldo(liq.sueldoBasico);
+    setEditBonos(liq.totalBonos);
+    setEditAdelanto(liq.montoAdelantoQuincena || 0);
+    setEditBanco(liq.banco || '');
+    setEditCuenta(liq.numeroCuenta || '');
+    setEditCci(liq.cci || '');
+  };
+
+  const saveEditing = (liq: LiquidacionMensual) => {
+    if (!onUpdateLiquidacion) return;
+    const totalNet = round2(editSueldo + editBonos - editAdelanto);
+    onUpdateLiquidacion({
+      ...liq,
+      sueldoBasico: editSueldo,
+      totalBonos: editBonos,
+      montoAdelantoQuincena: editAdelanto,
+      montoTotal: totalNet,
+      banco: editBanco,
+      numeroCuenta: editCuenta,
+      cci: editCci,
+    });
+    setEditingLiqId(null);
+    showToast('Registro actualizado en el historial.');
+  };
+
+  const confirmDelete = (liqId: string) => {
+    if (onDeleteLiquidacion) {
+      onDeleteLiquidacion(liqId);
+      showToast('Registro eliminado del historial y citas revertidas a Cerrado.');
+    }
+    setConfirmDeleteId(null);
+  };
+
+  const previewRow = payrollRows.find((r) => r.asistente.id === previewRowId) || null;
+
   return (
     <div className="space-y-6 animate-fade-in" id="reportes_liquidacion_root">
-      
-      {/* Top filter and setup header bar */}
-      <div className="bg-[#111A2E] p-4 rounded-md border border-[#1E2D4A] shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4" id="payroll_filters">
+      {/* Cabecera y selector de periodo */}
+      <div
+        className="bg-[#111A2E] p-5 rounded-2xl border border-[#1E2D4A] flex flex-col md:flex-row md:items-center justify-between gap-4"
+        id="payroll_filters"
+      >
         <div className="space-y-1">
-          <h3 className="text-sm font-bold text-slate-100 uppercase tracking-tight flex items-center gap-1.5">
-            <Coins className="w-5 h-5 text-blue-400" />
-            Planilla Mensual y Liquidación de Bonos
-          </h3>
-          <p className="text-xs text-slate-400">
-            Filtra el mes de cierre para consolidar la Remuneración Mínima Vital (RMV) fija y liquidar los bonos por citas cerradas.
+          <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <Coins className="w-5 h-5 text-sky-400" />
+            Planilla dinámica, pagos y recibos por honorarios
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-400">
+            Cálculo proporcional automático sobre mes comercial de 30 días, control independiente de quincena y fin de mes y seguimiento de RxH.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Month picker */}
-          <div className="flex items-center gap-1.5">
-            <Calendar className="w-4 h-4 text-slate-400" />
+          <div className="flex items-center gap-2 bg-[#0B1120] border border-[#2A3B5C] rounded-lg px-3 py-2">
+            <Calendar className="w-4 h-4 text-sky-400" />
             <input
               type="month"
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value)}
-              className="py-1.5 px-3 text-xs bg-[#0B1120] border border-[#1E2D4A] rounded-md focus:outline-none focus:border-amber-500 text-slate-100 font-bold font-mono"
+              className="text-sm bg-transparent focus:outline-none text-white font-bold tabular-nums"
             />
           </div>
 
-          {/* Assistant selector */}
-          <div>
-            <select
-              value={selectedAsistenteId}
-              onChange={(e) => setSelectedAsistenteId(e.target.value)}
-              className="py-1.5 px-3 text-xs bg-[#0B1120] border border-[#1E2D4A] rounded-md focus:outline-none focus:border-amber-500 text-slate-100"
-            >
-              <option value="TODOS" className="bg-[#111A2E] text-slate-100">Todos los colaboradores</option>
-              {activeAsistentes.map(as => (
-                <option key={as.id} value={as.id} className="bg-[#111A2E] text-slate-100">{as.nombreCompleto}</option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={selectedAsistenteId}
+            onChange={(e) => setSelectedAsistenteId(e.target.value)}
+            className="py-2.5 px-3 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+          >
+            <option value="TODOS">Todos los colaboradores</option>
+            {relevantAsistentes.map((as) => (
+              <option key={as.id} value={as.id}>
+                {as.nombreCompleto}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      {/* Main Grid: Payroll detail list & receipt preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Left Column: Payroll calculation rows */}
-        <div className="lg:col-span-2 space-y-4">
-          
-          <div className="bg-[#111A2E] rounded-md border border-[#1E2D4A] shadow-sm overflow-hidden" id="payroll_table_card">
-            <div className="p-4 bg-[#0B1120] border-b border-[#1E2D4A] text-white flex justify-between items-center">
-              <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-blue-400" />
-                Resumen de Haberes - Periodo {selectedMonth}
-              </span>
-              <span className="text-[10px] font-mono bg-[#1E2D4A] text-slate-300 px-2 py-0.5 rounded border border-slate-700">
-                PAGO NETO DE PLANILLA
-              </span>
-            </div>
-
-            {payrollList.length === 0 ? (
-              <div className="p-10 text-center text-slate-400">
-                <Users className="w-8 h-8 text-slate-500 mx-auto mb-2" />
-                <p className="text-xs font-semibold">No hay colaboradores activos registrados para este reporte.</p>
-              </div>
-            ) : (
-              <div className="divide-y divide-[#1E2D4A]">
-                {payrollList.map(({ asistente, sueldoBasico, closedCitas, liquidatedCitas, pendingBonosAmount, liquidatedBonosAmount, totalPendingToPay, totalLiquidatedPaid }) => {
-                  const hasPendingBonos = closedCitas.length > 0;
-                  const totalBonosPeriod = pendingBonosAmount + liquidatedBonosAmount;
-                  const grandTotalPeriod = sueldoBasico + totalBonosPeriod;
-
-                  // Retrieve existing logged liquidation to check advance
-                  const existingLiq = liquidaciones.find(l => l.asistenteId === asistente.id && l.mes === selectedMonth);
-                  const registeredAdelanto = existingLiq ? (existingLiq.montoAdelantoQuincena || 0) : (preLiquidationAdvances[asistente.id] || 0);
-                  const reciboAdelantoEntregado = existingLiq ? !!existingLiq.reciboAdelantoEntregado : !!preLiquidationRecibos[asistente.id];
-                  const netoFinal = grandTotalPeriod - registeredAdelanto;
-
-                  return (
-                    <div key={asistente.id} className="p-4 hover:bg-[#1E2D4A]/40 transition-colors space-y-3" id={`payroll_item_${asistente.id}`}>
-                      {/* Name & Account Details */}
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-                        <div>
-                          <h4 className="text-xs font-bold text-white uppercase tracking-tight">{asistente.nombreCompleto}</h4>
-                          <p className="text-[10px] text-slate-400 font-mono">DNI: {asistente.dni} • Cargo: {asistente.cargo}</p>
-                        </div>
-                        <div className="text-right font-mono text-[10px] text-slate-400">
-                          <span className="font-bold text-slate-200">{asistente.banco} ({asistente.tipoCuenta})</span> • Cuenta: {asistente.numeroCuenta}
-                          {asistente.cci && <div className="text-[9px] text-slate-400">CCI: {asistente.cci}</div>}
-                        </div>
-                      </div>
-
-                      {/* Calculations Details Grid */}
-                      <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 bg-[#0B1120] p-3 rounded-md border border-[#1E2D4A]">
-                        {/* Fixed Salary RMV */}
-                        <div>
-                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Sueldo Fijo (RMV)</span>
-                          <span className="text-xs font-mono font-bold text-slate-100">{formatPEN(sueldoBasico)}</span>
-                        </div>
-
-                        {/* Liquidated Bonos */}
-                        <div>
-                          <span className="text-[9px] uppercase font-bold text-emerald-400 block">Bonos Liquidados</span>
-                          <span className="text-xs font-mono font-bold text-emerald-400">+{formatPEN(liquidatedBonosAmount)}</span>
-                          <span className="text-[8px] text-slate-400 block font-sans">({liquidatedCitas.length} citas)</span>
-                        </div>
-
-                        {/* Pending Bonos */}
-                        <div>
-                          <span className="text-[9px] uppercase font-bold text-amber-400 block">Bonos Pendientes</span>
-                          <span className="text-xs font-mono font-bold text-amber-400">+{formatPEN(pendingBonosAmount)}</span>
-                          <span className="text-[8px] text-slate-400 block font-sans">({closedCitas.length} citas cerradas)</span>
-                        </div>
-
-                        {/* Adelanto en Quincena - Interactive Input & Guardar */}
-                        <div className="space-y-1 bg-amber-950/30 p-2 rounded border border-amber-800/40">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[9px] uppercase font-bold text-amber-300 block">Adelanto Quincena</span>
-                            {existingLiq?.montoAdelantoQuincena && existingLiq.montoAdelantoQuincena > 0 ? (
-                              <span className="text-[8px] font-bold text-emerald-300 bg-emerald-950/60 px-1 py-0.2 rounded border border-emerald-700/50">
-                                ✓ Registrado
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <div className="flex items-center gap-1">
-                            <span className="text-xs font-mono font-bold text-amber-400">-</span>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              className="w-full max-w-[85px] px-1.5 py-0.5 border border-amber-700/60 bg-[#0B1120] rounded text-xs font-mono font-bold text-amber-200 focus:ring-1 focus:ring-amber-500 focus:outline-none"
-                              placeholder="0.00"
-                              value={registeredAdelanto || ''}
-                              onChange={(e) => {
-                                const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                setPreLiquidationAdvances(prev => ({
-                                  ...prev,
-                                  [asistente.id]: val
-                                }));
-                              }}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const val = preLiquidationAdvances[asistente.id] !== undefined 
-                                  ? preLiquidationAdvances[asistente.id] 
-                                  : (existingLiq?.montoAdelantoQuincena || 0);
-                                const recibo = preLiquidationRecibos[asistente.id] !== undefined
-                                  ? preLiquidationRecibos[asistente.id]
-                                  : !!existingLiq?.reciboAdelantoEntregado;
-                                handleSaveAdelanto(asistente, val, recibo);
-                              }}
-                              className="px-2 py-0.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[9px] font-bold uppercase tracking-wider flex items-center gap-0.5 cursor-pointer shadow-xs shrink-0"
-                              title="Guardar adelanto de quincena en el sistema"
-                            >
-                              <Save className="w-2.5 h-2.5" />
-                              Guardar
-                            </button>
-                          </div>
-                          
-                          {/* RHe Checkbox */}
-                          <div className="flex items-center gap-1 pt-0.5">
-                            <input
-                              type="checkbox"
-                              id={`rhe_checkbox_${asistente.id}`}
-                              className="rounded text-amber-500 focus:ring-amber-500 h-3 w-3 cursor-pointer bg-[#0B1120] border-[#1E2D4A]"
-                              checked={reciboAdelantoEntregado}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                setPreLiquidationRecibos(prev => ({
-                                  ...prev,
-                                  [asistente.id]: checked
-                                }));
-                                const val = preLiquidationAdvances[asistente.id] !== undefined 
-                                  ? preLiquidationAdvances[asistente.id] 
-                                  : (existingLiq?.montoAdelantoQuincena || 0);
-                                handleSaveAdelanto(asistente, val, checked);
-                              }}
-                            />
-                            <label htmlFor={`rhe_checkbox_${asistente.id}`} className="text-[8px] text-slate-300 font-medium cursor-pointer select-none whitespace-nowrap">
-                              RHe Quincena
-                            </label>
-                          </div>
-                        </div>
-
-                        {/* Neto Final a Pagar / Paid */}
-                        <div>
-                          <span className="text-[9px] uppercase font-bold text-slate-300 block">Neto a Transferir</span>
-                          <span className="text-xs font-mono font-bold text-white">{formatPEN(netoFinal)}</span>
-                          <span className="text-[8px] text-slate-400 block font-sans">
-                            {existingLiq?.estado === 'PAGADO' 
-                              ? '✅ Liquidado' 
-                              : (existingLiq?.montoAdelantoQuincena && existingLiq.montoAdelantoQuincena > 0 
-                                  ? '✓ Adelanto Pagado' 
-                                  : (hasPendingBonos ? '⚠️ Pendiente cierre' : '✓ Planilla lista'))}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Action buttons inside item */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <p className="text-[10px] text-slate-400 font-sans italic flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-slate-400" />
-                          Último día de ingreso: {formatToDDMMYYYY(asistente.fechaIngreso)}
-                        </p>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => handleShowReceipt(asistente)}
-                            className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#1E2D4A] rounded transition-all cursor-pointer shadow-sm"
-                          >
-                            Ver Boleta de Pago
-                          </button>
-
-                          <button
-                            onClick={() => handleLiquidate(asistente, closedCitas, sueldoBasico, pendingBonosAmount)}
-                            className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white bg-amber-500 hover:bg-amber-600 rounded transition-all cursor-pointer shadow-sm flex items-center gap-1"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            {existingLiq?.estado === 'PAGADO'
-                              ? 'Re-Liquidar Fin de Mes'
-                              : (hasPendingBonos ? `Liquidar S/. ${pendingBonosAmount.toFixed(2)}` : 'Liquidar Pago Fin de Mes')}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Quick strategic tip card */}
-          <div className="p-4 bg-[#111A2E] border border-[#1E2D4A] rounded-md flex gap-3 text-xs text-slate-300">
-            <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-white">Estructura Salarial Híbrida - Oscar Russo:</p>
-              <p className="mt-0.5 text-slate-400">
-                Al liquidar la planilla del mes, se procesa de forma integrada el <strong>Sueldo Mínimo Fijo ({formatPEN(config.rmvVigente)})</strong> más los bonos de las citas registradas en estado "Cerrado". Al presionar el botón "Liquidar", las citas pasarán automáticamente al estado "Liquidado", asegurando un estricto orden contable interno y previniendo pagos duplicados.
-              </p>
-            </div>
-          </div>
-
+      {/* Resumen de planilla del periodo (8 indicadores clave) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">Total remuneraciones</span>
+          <span className="text-lg font-bold text-white tabular-nums mt-1 block">
+            {formatPEN(periodSummary.totalRemuneraciones)}
+          </span>
         </div>
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">Total bonos del periodo</span>
+          <span className="text-lg font-bold text-emerald-400 tabular-nums mt-1 block">
+            {formatPEN(periodSummary.totalBonos)}
+          </span>
+        </div>
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">A pagar en quincena</span>
+          <span className="text-lg font-bold text-sky-300 tabular-nums mt-1 block">
+            {formatPEN(periodSummary.totalQuincena)}
+          </span>
+        </div>
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">A pagar a fin de mes</span>
+          <span className="text-lg font-bold text-sky-300 tabular-nums mt-1 block">
+            {formatPEN(periodSummary.totalFinMes)}
+          </span>
+        </div>
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">Total pagado acumulado</span>
+          <span className="text-lg font-bold text-emerald-400 tabular-nums mt-1 block">
+            {formatPEN(periodSummary.totalPagado)}
+          </span>
+        </div>
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">Saldo pendiente</span>
+          <span
+            className={`text-lg font-bold tabular-nums mt-1 block ${
+              periodSummary.saldoPendiente > 0 ? 'text-amber-300' : 'text-slate-200'
+            }`}
+          >
+            {formatPEN(periodSummary.saldoPendiente)}
+          </span>
+        </div>
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">Pagos pendientes</span>
+          <span className="text-lg font-bold text-amber-300 tabular-nums mt-1 block">
+            {periodSummary.pagosPendientesCount} bloque(s)
+          </span>
+        </div>
+        <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-4">
+          <span className="text-xs text-slate-400 block">RxH pendientes</span>
+          <span
+            className={`text-lg font-bold tabular-nums mt-1 block ${
+              periodSummary.rxhPendientesCount > 0 ? 'text-amber-300' : 'text-emerald-400'
+            }`}
+          >
+            {periodSummary.rxhPendientesCount} recibo(s)
+          </span>
+        </div>
+      </div>
 
-        {/* Right Column: Receipt print preview */}
-        <div className="lg:col-span-1">
-          {receiptAsistente && receiptDetails ? (
-            <div className="bg-[#111A2E] rounded-md border border-[#1E2D4A] shadow-sm overflow-hidden sticky top-20" id="receipt_preview_card">
-              <div className="p-4 bg-[#0B1120] border-b border-[#1E2D4A] text-white flex justify-between items-center">
-                <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-                  <FileText className="w-4 h-4 text-blue-400" />
-                  Boleta de Pago Virtual
-                </span>
-                <button
-                  onClick={() => { setReceiptAsistente(null); setReceiptDetails(null); }}
-                  className="text-slate-400 hover:text-white font-bold cursor-pointer text-xs"
-                >
-                  ✕
-                </button>
-              </div>
+      {/* Fichas detalladas por colaborador */}
+      <div className="space-y-5" id="payroll_table_card">
+        {payrollRows.length === 0 ? (
+          <div className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] p-10 text-center text-slate-400 space-y-2">
+            <Users className="w-8 h-8 text-slate-500 mx-auto" />
+            <p className="text-sm font-bold text-slate-200">
+              No hay colaboradores activos o registros para este periodo.
+            </p>
+          </div>
+        ) : (
+          payrollRows.map((row) => {
+            const key = draftKey(row.asistente.id);
+            const showTramos =
+              expandedTramos[row.asistente.id] ??
+              (row.prorrateadoPorIngreso || row.huboVariacionEnMes);
 
-              {/* Printable Area Wrapper */}
-              <div className="p-5 space-y-4 text-xs font-sans text-slate-300" id="print_receipt_area">
-                
-                {/* Receipt Header */}
-                <div className="text-center pb-3 border-b border-[#1E2D4A]">
-                  <h4 className="text-sm font-bold uppercase text-white tracking-tight">OSCAR RUSSO</h4>
-                  <p className="text-[9px] text-slate-400 font-medium">Lima, Perú • RUC: 10077932823</p>
-                  <p className="text-[10px] font-bold text-amber-400 uppercase mt-1">RECIBO DE HABERES Y BONOS - ASISTENTES</p>
-                </div>
+            const qProgVal =
+              quincenaProgDrafts[key] !== undefined
+                ? quincenaProgDrafts[key]
+                : String(row.quincenaProgramada);
+            const adelantoVal =
+              adelantosDrafts[key] !== undefined
+                ? adelantosDrafts[key]
+                : String(row.adelantosAdicionales);
 
-                {/* Assistant metadata */}
-                <div className="space-y-1.5 bg-[#0B1120] p-2.5 rounded border border-[#1E2D4A]">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400 font-semibold uppercase text-[9px]">Colaborador:</span>
-                    <span className="font-bold text-white">{receiptAsistente.nombreCompleto}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400 font-semibold uppercase text-[9px]">DNI:</span>
-                    <span className="font-mono font-bold text-slate-200">{receiptAsistente.dni}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400 font-semibold uppercase text-[9px]">Cargo / Rol:</span>
-                    <span className="font-bold text-slate-200">{receiptAsistente.cargo}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400 font-semibold uppercase text-[9px]">Periodo:</span>
-                    <span className="font-mono font-bold text-slate-200 uppercase">{receiptDetails.mes}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400 font-semibold uppercase text-[9px]">Vía de Pago:</span>
-                    <span className="font-bold text-slate-200">{receiptAsistente.banco} N° {receiptAsistente.numeroCuenta}</span>
-                  </div>
-                </div>
+            const qPayAmountVal =
+              qPagoMontoDrafts[key] !== undefined
+                ? qPagoMontoDrafts[key]
+                : String(row.quincenaPagada > 0 ? row.quincenaPagada : row.quincenaProgramada);
+            const qPayDateVal = qPagoFechaDrafts[key] ?? (row.quincenaFechaPago || todayStr);
 
-                {/* Details list of pay items */}
-                <div className="space-y-2">
-                  <h5 className="font-bold text-[10px] uppercase text-slate-400 tracking-wider">Conceptos de Liquidación</h5>
-                  
-                  <div className="divide-y divide-[#1E2D4A] border-t border-b border-[#1E2D4A]">
-                    {/* Fixed salary item */}
-                    <div className="py-2 flex justify-between">
-                      <div>
-                        <span className="font-bold text-slate-100 block">Sueldo Fijo Mensual</span>
-                        <span className="text-[9px] text-slate-400">Remuneración Mínima Vital de Ley</span>
-                      </div>
-                      <span className="font-mono font-bold text-white self-center">{formatPEN(receiptDetails.sueldoBasico)}</span>
+            const fPayAmountVal =
+              fPagoMontoDrafts[key] !== undefined
+                ? fPagoMontoDrafts[key]
+                : String(row.finMesPagado > 0 ? row.finMesPagado : row.finMesCalculado);
+            const fPayDateVal = fPagoFechaDrafts[key] ?? (row.finMesFechaPago || todayStr);
+
+            const rxhQEst = rxhQEstadoDrafts[key] ?? row.rxhQuincenaEstado;
+            const rxhQFecha = rxhQFechaDrafts[key] ?? row.rxhQuincenaFecha;
+            const rxhQNum = rxhQNumDrafts[key] ?? row.rxhQuincenaNumero;
+
+            const rxhFEst = rxhFEstadoDrafts[key] ?? row.rxhFinMesEstado;
+            const rxhFFecha = rxhFFechaDrafts[key] ?? row.rxhFinMesFecha;
+            const rxhFNum = rxhFNumDrafts[key] ?? row.rxhFinMesNumero;
+
+            const alertRxhQ = (row.quincenaPagada > 0 || row.quincenaEstado !== 'pendiente') && row.rxhQuincenaEstado === 'pendiente';
+            const alertRxhF = (row.finMesPagado > 0 || row.finMesEstado !== 'pendiente') && row.rxhFinMesEstado === 'pendiente';
+
+            return (
+              <div
+                key={row.asistente.id}
+                id={`payroll_item_${row.asistente.id}`}
+                className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden shadow-lg"
+              >
+                {/* Cabecera del colaborador */}
+                <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-bold text-white">
+                        {row.asistente.nombreCompleto}
+                      </h3>
+                      {row.esCerradaHistorica && (
+                        <span className="px-2 py-0.5 rounded text-xs font-bold bg-blue-500/15 text-blue-300 border border-blue-500/35">
+                          Liquidación histórica cerrada
+                        </span>
+                      )}
+                      {row.esPersonalizado && (
+                        <span className="px-2 py-0.5 rounded text-xs font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/35">
+                          Sueldo base personalizado
+                        </span>
+                      )}
+                      {row.prorrateadoPorIngreso && (
+                        <span className="px-2 py-0.5 rounded text-xs font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35 tabular-nums">
+                          Prorrateo por ingreso ({row.diasComputados} d.)
+                        </span>
+                      )}
+                      {row.huboVariacionEnMes && (
+                        <span className="px-2 py-0.5 rounded text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                          Variación de RMV en el mes
+                        </span>
+                      )}
                     </div>
+                    <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                      DNI: {row.asistente.dni} · {row.asistente.cargo} · Ingreso:{' '}
+                      {formatToDDMMYYYY(row.asistente.fechaIngreso)}
+                    </p>
+                  </div>
 
-                    {/* Bonos detailed list inside the month */}
-                    <div className="py-2 space-y-1">
-                      <div className="flex justify-between">
-                        <span className="font-bold text-slate-100">Bonificaciones por Cierre</span>
-                        <span className="font-mono font-bold text-emerald-400">+{formatPEN(receiptDetails.totalBonos)}</span>
-                      </div>
-                      
-                      {receiptDetails.bonosList.length === 0 ? (
-                        <p className="text-[9px] text-slate-400 italic">No se registraron bonos por citas cerradas en este periodo.</p>
-                      ) : (
-                        <div className="pl-2 space-y-1 max-h-32 overflow-y-auto pr-1">
-                          {receiptDetails.bonosList.map((c) => (
-                            <div key={c.id} className="flex justify-between text-[9px] text-slate-400 font-mono">
-                              <span className="truncate max-w-[150px] text-slate-300">{c.clienteNombre} ({c.tipoOperacion})</span>
-                              <span className="font-bold text-slate-200">S/. {c.montoBono.toFixed(2)}</span>
+                  <div className="text-left lg:text-right text-xs text-slate-300 tabular-nums">
+                    <span className="font-bold text-white">
+                      {row.asistente.banco} ({row.asistente.tipoCuenta})
+                    </span>{' '}
+                    · Cuenta: {maskSensitiveNumber(row.asistente.numeroCuenta)}
+                  </div>
+                </div>
+
+                <div className="p-5 space-y-5">
+                  {/* Bloque A: Desglose de remuneración y bonos */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 bg-[#0B1120] p-4 rounded-xl border border-[#1E2D4A]">
+                    <div>
+                      <span className="text-xs text-slate-400 block">Sueldo base</span>
+                      <span className="text-sm font-bold text-white tabular-nums">
+                        {formatPEN(row.sueldoBase)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-400 block">Prop. 1ra quincena</span>
+                      <span className="text-sm font-bold text-slate-200 tabular-nums">
+                        {formatPEN(row.sueldoQ1)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-400 block">Prop. 2da quincena</span>
+                      <span className="text-sm font-bold text-slate-200 tabular-nums">
+                        {formatPEN(row.sueldoQ2)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-400 block">Bonos venta</span>
+                      <span className="text-sm font-bold text-emerald-400 tabular-nums">
+                        {formatPEN(row.bonosVenta)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-400 block">Bonos alquiler</span>
+                      <span className="text-sm font-bold text-emerald-400 tabular-nums">
+                        {formatPEN(row.bonosAlquiler)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-400 block">Total mensual</span>
+                      <span className="text-sm font-bold text-sky-300 tabular-nums">
+                        {formatPEN(row.totalMensual)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-400 block">Total pagado</span>
+                      <span className="text-sm font-bold text-emerald-400 tabular-nums">
+                        {formatPEN(row.totalPagado)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-400 block">Saldo pendiente</span>
+                      <span
+                        className={`text-sm font-bold tabular-nums ${
+                          row.saldoPendiente > 0 ? 'text-amber-300' : 'text-slate-200'
+                        }`}
+                      >
+                        {formatPEN(row.saldoPendiente)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Detalle de tramos de vigencia RMV + Ajuste de quincena y adelantos */}
+                  <div className="flex flex-col lg:flex-row gap-4">
+                    <div className="flex-1 bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-4 space-y-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedTramos((p) => ({
+                            ...p,
+                            [row.asistente.id]: !showTramos,
+                          }))
+                        }
+                        className="w-full flex items-center justify-between text-xs font-bold text-slate-200 cursor-pointer"
+                      >
+                        <span className="tabular-nums">
+                          Detalle del cálculo por tramos de vigencia ({row.tramos.length} tramo
+                          {row.tramos.length === 1 ? '' : 's'} · {row.diasComputados} d.)
+                        </span>
+                        {showTramos ? (
+                          <ChevronUp className="w-4 h-4 text-sky-400" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-sky-400" />
+                        )}
+                      </button>
+
+                      {showTramos && (
+                        <div className="space-y-2 pt-2 border-t border-[#1E2D4A]">
+                          {row.tramos.length === 0 ? (
+                            <p className="text-xs text-slate-400 py-1">
+                              Sin días computados en este periodo.
+                            </p>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-xs text-left">
+                                <thead>
+                                  <tr className="text-slate-400 border-b border-[#1E2D4A]">
+                                    <th className="py-1.5 pr-2">Bloque</th>
+                                    <th className="py-1.5 pr-2">Días</th>
+                                    <th className="py-1.5 pr-2">RMV aplicada</th>
+                                    <th className="py-1.5 pr-2">Vigencia</th>
+                                    <th className="py-1.5 text-right">Subtotal</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[#1E2D4A]/60 text-slate-200 tabular-nums">
+                                  {row.tramos.map((t, idx) => (
+                                    <tr key={idx}>
+                                      <td className="py-1.5 pr-2">
+                                        {t.quincena === 1 ? '1ra quincena' : '2da quincena'}
+                                      </td>
+                                      <td className="py-1.5 pr-2">
+                                        Del {t.desdeDia} al {t.hastaDia} ({t.dias} d.)
+                                      </td>
+                                      <td className="py-1.5 pr-2">{formatPEN(t.rmv)}</td>
+                                      <td className="py-1.5 pr-2 text-slate-400">
+                                        {formatToDDMMYYYY(t.fechaVigencia)}
+                                      </td>
+                                      <td className="py-1.5 text-right font-bold text-white">
+                                        {formatPEN(t.monto)}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
                             </div>
-                          ))}
+                          )}
+                          {row.notaProrrateo && (
+                            <p className="text-xs text-sky-300">{row.notaProrrateo}</p>
+                          )}
+                          {row.notaDia31 && (
+                            <p className="text-xs text-amber-300">{row.notaDia31}</p>
+                          )}
                         </div>
                       )}
                     </div>
 
-                    {/* Adelanto de quincena item */}
-                    {receiptDetails.montoAdelantoQuincena !== undefined && receiptDetails.montoAdelantoQuincena > 0 && (
-                      <div className="py-2 flex justify-between border-t border-[#1E2D4A]">
+                    {!row.esCerradaHistorica && (
+                      <div className="flex-1 bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <span className="font-bold text-slate-100 block text-amber-400">Adelanto en Quincena</span>
-                          <span className="text-[9px] text-slate-400">
-                            {receiptDetails.reciboAdelantoEntregado 
-                              ? '✓ Recibo por Honorarios entregado' 
-                              : '⚠️ Pendiente de entregar Recibo'}
-                          </span>
+                          <label className="text-xs font-bold text-slate-300 block mb-1">
+                            Quincena programada (S/)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={qProgVal}
+                              onChange={(e) =>
+                                setQuincenaProgDrafts((p) => ({ ...p, [key]: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSaveQuincenaProgramada(row, parseFloat(qProgVal) || 0)
+                              }
+                              className="px-2.5 py-1.5 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                              title="Aplicar monto programado y recalcular fin de mes"
+                            >
+                              Ajustar
+                            </button>
+                          </div>
+                          {Math.abs(row.quincenaProgramada - row.sueldoQ1) > 0.01 && (
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-amber-300 tabular-nums">
+                              <span>Calculado Q1: {formatPEN(row.sueldoQ1)}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuincenaProgDrafts((p) => ({
+                                    ...p,
+                                    [key]: String(row.sueldoQ1),
+                                  }));
+                                  handleSaveQuincenaProgramada(row, row.sueldoQ1);
+                                }}
+                                className="text-sky-300 hover:text-sky-200 underline font-bold cursor-pointer"
+                              >
+                                Usar calculado
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <span className="font-mono font-bold text-amber-400 self-center">-{formatPEN(receiptDetails.montoAdelantoQuincena)}</span>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-300 block mb-1">
+                            Adelantos adicionales (S/)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={adelantoVal}
+                              onChange={(e) =>
+                                setAdelantosDrafts((p) => ({ ...p, [key]: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSaveAdelantoAdicional(row, parseFloat(adelantoVal) || 0)
+                              }
+                              className="px-2.5 py-1.5 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
-                </div>
 
-                {/* Grand Payout Total */}
-                <div className="p-3 bg-[#0B1120] border border-[#1E2D4A] rounded text-white flex justify-between items-center">
-                  <div>
-                    <span className="text-[10px] uppercase text-slate-300 block font-bold tracking-wider">Monto Neto a Pagar</span>
-                    <span className="text-[8px] text-slate-400">Total Soles (PEN)</span>
-                  </div>
-                  <span className="text-base font-bold font-mono text-amber-400">{formatPEN(receiptDetails.totalPagar)}</span>
-                </div>
+                  {/* Bloque B: Dos bloques independientes de Pago (Quincena y Fin de Mes) */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* Pago de Quincena */}
+                    <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-4 space-y-3">
+                      <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2">
+                        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                          <Banknote className="w-4 h-4 text-sky-400" />
+                          Pago de quincena
+                        </h4>
+                        <span
+                          className={`px-2.5 py-0.5 rounded text-xs font-bold ${getPagoBadgeClass(
+                            row.quincenaEstado
+                          )}`}
+                        >
+                          {getPagoLabel(row.quincenaEstado)}
+                        </span>
+                      </div>
 
-                {/* Signatures */}
-                <div className="pt-8 grid grid-cols-2 gap-4 text-center text-[8px] font-sans">
-                  <div className="border-t border-[#1E2D4A] pt-1.5 text-slate-400 font-medium">
-                    Firma Coordinador<br />
-                    Oscar Russo
-                  </div>
-                  <div className="border-t border-[#1E2D4A] pt-1.5 text-slate-400 font-medium">
-                    Firma Colaborador<br />
-                    DNI: {receiptAsistente.dni}
-                  </div>
-                </div>
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <span className="text-slate-400 block">Importe calculado</span>
+                          <span className="text-sm font-bold text-white tabular-nums">
+                            {formatPEN(row.quincenaProgramada)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block">Saldo pendiente del bloque</span>
+                          <span className="text-sm font-bold text-amber-300 tabular-nums">
+                            {formatPEN(row.quincenaSaldo)}
+                          </span>
+                        </div>
+                      </div>
 
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="text-xs text-slate-300 block mb-1">
+                            Importe pagado (S/)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            disabled={row.esCerradaHistorica}
+                            value={qPayAmountVal}
+                            onChange={(e) =>
+                              setQPagoMontoDrafts((p) => ({ ...p, [key]: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums disabled:opacity-50"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs text-slate-300 block mb-1">
+                            Fecha efectiva de pago
+                          </label>
+                          <input
+                            type="date"
+                            disabled={row.esCerradaHistorica}
+                            value={qPayDateVal}
+                            onChange={(e) =>
+                              setQPagoFechaDrafts((p) => ({ ...p, [key]: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums disabled:opacity-50"
+                          />
+                        </div>
+                      </div>
+
+                      {!row.esCerradaHistorica && (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-slate-400">
+                            Control administrativo interno
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRegisterBlockPayment(
+                                row,
+                                'quincena',
+                                parseFloat(qPayAmountVal) || 0,
+                                qPayDateVal
+                              )
+                            }
+                            className="px-3.5 py-2 bg-[#004CE6] hover:bg-[#003EC2] text-white text-xs font-bold rounded-lg cursor-pointer transition-colors"
+                          >
+                            Registrar pago
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Pago de Fin de Mes */}
+                    <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-4 space-y-3">
+                      <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2">
+                        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                          <Banknote className="w-4 h-4 text-emerald-400" />
+                          Pago de fin de mes
+                        </h4>
+                        <span
+                          className={`px-2.5 py-0.5 rounded text-xs font-bold ${getPagoBadgeClass(
+                            row.finMesEstado
+                          )}`}
+                        >
+                          {getPagoLabel(row.finMesEstado)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <span className="text-slate-400 block">Importe calculado</span>
+                          <span className="text-sm font-bold text-white tabular-nums">
+                            {formatPEN(row.finMesCalculado)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block">Saldo pendiente del bloque</span>
+                          <span className="text-sm font-bold text-amber-300 tabular-nums">
+                            {formatPEN(row.finMesSaldo)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="text-xs text-slate-300 block mb-1">
+                            Importe pagado (S/)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            disabled={row.esCerradaHistorica}
+                            value={fPayAmountVal}
+                            onChange={(e) =>
+                              setFPagoMontoDrafts((p) => ({ ...p, [key]: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums disabled:opacity-50"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs text-slate-300 block mb-1">
+                            Fecha efectiva de pago
+                          </label>
+                          <input
+                            type="date"
+                            disabled={row.esCerradaHistorica}
+                            value={fPayDateVal}
+                            onChange={(e) =>
+                              setFPagoFechaDrafts((p) => ({ ...p, [key]: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums disabled:opacity-50"
+                          />
+                        </div>
+                      </div>
+
+                      {!row.esCerradaHistorica && (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-slate-400">
+                            Control administrativo interno
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRegisterBlockPayment(
+                                row,
+                                'fin_mes',
+                                parseFloat(fPayAmountVal) || 0,
+                                fPayDateVal
+                              )
+                            }
+                            className="px-3.5 py-2 bg-[#004CE6] hover:bg-[#003EC2] text-white text-xs font-bold rounded-lg cursor-pointer transition-colors"
+                          >
+                            Registrar pago
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bloque C: Control independiente de RxH (Quincena y Fin de Mes) */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* RxH Quincena */}
+                    <div
+                      className={`p-4 rounded-xl border space-y-3 ${
+                        alertRxhQ
+                          ? 'bg-amber-950/20 border-amber-500/40'
+                          : 'bg-[#0B1120] border-[#1E2D4A]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <Receipt className="w-4 h-4 text-sky-400" />
+                          Recibo por Honorarios — Quincena
+                        </h4>
+                        <span
+                          className={`px-2 py-0.5 rounded text-xs font-bold ${getRxhBadgeClass(
+                            row.rxhQuincenaEstado
+                          )}`}
+                        >
+                          {row.rxhQuincenaEstado === 'recibido' ? 'Recibido' : 'Pendiente'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <select
+                          value={rxhQEst}
+                          onChange={(e) =>
+                            setRxhQEstadoDrafts((p) => ({
+                              ...p,
+                              [key]: e.target.value as RxhEstado,
+                            }))
+                          }
+                          className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+                        >
+                          <option value="pendiente">Pendiente</option>
+                          <option value="recibido">Recibido</option>
+                        </select>
+                        <input
+                          type="date"
+                          value={rxhQFecha}
+                          onChange={(e) =>
+                            setRxhQFechaDrafts((p) => ({ ...p, [key]: e.target.value }))
+                          }
+                          className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums"
+                          title="Fecha de recepción"
+                        />
+                        <input
+                          type="text"
+                          value={rxhQNum}
+                          onChange={(e) =>
+                            setRxhQNumDrafts((p) => ({ ...p, [key]: e.target.value }))
+                          }
+                          placeholder="N° RxH (E001-...)"
+                          className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        {alertRxhQ ? (
+                          <span className="text-xs text-amber-300 font-bold">
+                            Pago registrado con RxH pendiente de entrega.
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">Control tributario independiente</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSaveRxhBlock(row, 'quincena', rxhQEst, rxhQFecha, rxhQNum)
+                          }
+                          className="px-3 py-1.5 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                        >
+                          Guardar RxH
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* RxH Fin de Mes */}
+                    <div
+                      className={`p-4 rounded-xl border space-y-3 ${
+                        alertRxhF
+                          ? 'bg-amber-950/20 border-amber-500/40'
+                          : 'bg-[#0B1120] border-[#1E2D4A]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <Receipt className="w-4 h-4 text-emerald-400" />
+                          Recibo por Honorarios — Fin de mes
+                        </h4>
+                        <span
+                          className={`px-2 py-0.5 rounded text-xs font-bold ${getRxhBadgeClass(
+                            row.rxhFinMesEstado
+                          )}`}
+                        >
+                          {row.rxhFinMesEstado === 'recibido' ? 'Recibido' : 'Pendiente'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <select
+                          value={rxhFEst}
+                          onChange={(e) =>
+                            setRxhFEstadoDrafts((p) => ({
+                              ...p,
+                              [key]: e.target.value as RxhEstado,
+                            }))
+                          }
+                          className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+                        >
+                          <option value="pendiente">Pendiente</option>
+                          <option value="recibido">Recibido</option>
+                        </select>
+                        <input
+                          type="date"
+                          value={rxhFFecha}
+                          onChange={(e) =>
+                            setRxhFFechaDrafts((p) => ({ ...p, [key]: e.target.value }))
+                          }
+                          className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums"
+                          title="Fecha de recepción"
+                        />
+                        <input
+                          type="text"
+                          value={rxhFNum}
+                          onChange={(e) =>
+                            setRxhFNumDrafts((p) => ({ ...p, [key]: e.target.value }))
+                          }
+                          placeholder="N° RxH (E001-...)"
+                          className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        {alertRxhF ? (
+                          <span className="text-xs text-amber-300 font-bold">
+                            Pago registrado con RxH pendiente de entrega.
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">Control tributario independiente</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSaveRxhBlock(row, 'fin_mes', rxhFEst, rxhFFecha, rxhFNum)
+                          }
+                          className="px-3 py-1.5 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                        >
+                          Guardar RxH
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Barra inferior de acciones del colaborador */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1E2D4A]">
+                    <div className="text-xs text-slate-400">
+                      Citas del periodo:{' '}
+                      <strong className="text-amber-300">{row.closedCitas.length} cerrada(s) por liquidar</strong> ·{' '}
+                      <strong className="text-emerald-400">{row.liquidatedCitas.length} liquidada(s)</strong>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewRowId(previewRowId === row.asistente.id ? null : row.asistente.id)
+                        }
+                        className="px-3 py-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-sky-400" />
+                        {previewRowId === row.asistente.id ? 'Ocultar vista previa' : 'Ver boleta'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadRowPdf(row)}
+                        className="px-3 py-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-white text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-amber-400" />
+                        PDF
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadTxt(row)}
+                        className="px-3 py-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 text-xs font-bold rounded-lg cursor-pointer"
+                      >
+                        TXT
+                      </button>
+
+                      {row.closedCitas.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBonosRow(row)}
+                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Liquidar {row.closedCitas.length} bono(s) ({formatPEN(row.bonosPendientes)})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Vista previa expandible de boleta */}
+                  {previewRow && previewRow.asistente.id === row.asistente.id && (
+                    <div className="bg-[#0B1120] border border-sky-500/30 rounded-xl p-5 space-y-4">
+                      <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-3">
+                        <div>
+                          <h4 className="text-sm font-bold text-white">
+                            Vista previa de boleta — {selectedMonth}
+                          </h4>
+                          <p className="text-xs text-slate-400">
+                            {config.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo'} (RUC{' '}
+                            {config.rucEmpresa || '10077932823'})
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRowPdf(row)}
+                          className="px-3 py-1.5 bg-[#004CE6] hover:bg-[#003EC2] text-white text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Descargar PDF
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                        <div className="space-y-1.5">
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Sueldo base (Q1 + Q2):</span>
+                            <span className="font-bold text-white tabular-nums">
+                              {formatPEN(row.sueldoBase)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Bonos venta + alquiler:</span>
+                            <span className="font-bold text-emerald-400 tabular-nums">
+                              {formatPEN(row.totalBonos)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Adelantos adicionales:</span>
+                            <span className="font-bold text-amber-300 tabular-nums">
+                              -{formatPEN(row.adelantosAdicionales)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between pt-1.5 border-t border-[#1E2D4A]">
+                            <span className="font-bold text-white">Total mensual:</span>
+                            <span className="font-bold text-sky-300 tabular-nums">
+                              {formatPEN(row.totalMensual)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Quincena pagada:</span>
+                            <span className="font-bold text-white tabular-nums">
+                              {formatPEN(row.quincenaPagada)} / {formatPEN(row.quincenaProgramada)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Fin de mes pagado:</span>
+                            <span className="font-bold text-white tabular-nums">
+                              {formatPEN(row.finMesPagado)} / {formatPEN(row.finMesCalculado)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between pt-1.5 border-t border-[#1E2D4A]">
+                            <span className="font-bold text-white">Saldo pendiente total:</span>
+                            <span className="font-bold text-amber-300 tabular-nums">
+                              {formatPEN(row.saldoPendiente)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-
-              {/* Action utilities bar */}
-              <div className="p-4 bg-[#0B1120] border-t border-[#1E2D4A] flex gap-2">
-                <button
-                  onClick={handleDownloadPdf}
-                  className="flex-1 flex items-center justify-center gap-1 py-2 px-2 bg-amber-500 hover:bg-amber-600 text-white rounded text-[11px] font-bold uppercase tracking-wider cursor-pointer shadow-sm transition-colors"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Descargar PDF
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-[#111A2E] p-6 rounded-md border border-[#1E2D4A] text-center space-y-3 sticky top-20" id="receipt_placeholder">
-              <FileText className="w-10 h-10 text-slate-500 mx-auto" />
-              <h4 className="text-xs font-bold text-slate-200 uppercase">Previsualización de Boleta</h4>
-              <p className="text-xs text-slate-400">
-                Selecciona "Ver Boleta de Pago" al costado de cualquier colaborador para generar su liquidación contable, previsualizar su recibo formal y descargar las instrucciones de transferencia bancaria.
-              </p>
-            </div>
-          )}
-        </div>
-
+            );
+          })
+        )}
       </div>
 
-      {/* Control de Recibos por Honorarios (RHe) y Liquidaciones Procesadas */}
-      <div className="bg-[#111A2E] rounded-md border border-[#1E2D4A] shadow-sm overflow-hidden" id="past_liquidations_card">
-        <div className="p-4 bg-[#0B1120] border-b border-[#1E2D4A] text-white flex justify-between items-center">
-          <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-blue-400" />
-            Control de Recibos por Honorarios (RHe) y Liquidaciones Procesadas
-          </span>
-          <span className="text-[10px] bg-[#1E2D4A] text-slate-300 px-2 py-0.5 rounded border border-slate-700 font-mono">
-            Total Registros: {liquidaciones.length}
+      {/* HISTORIAL PERMANENTE DE PAGOS Y CONTROL DE RXH (6 FILTROS) */}
+      <div
+        className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-lg overflow-hidden"
+        id="past_liquidations_card"
+      >
+        <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A] flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-sky-400" />
+              Historial permanente de pagos y RxH
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Registro consolidado de planillas históricas y actuales. Los periodos cerrados históricos conservan sus montos originales.
+            </p>
+          </div>
+          <span className="text-xs bg-[#16223B] text-slate-200 px-3 py-1 rounded-lg border border-[#2A3B5C] tabular-nums">
+            Mostrando {filteredHistory.length} de {liquidaciones.length}
           </span>
         </div>
 
         <div className="p-5 space-y-4">
-          <p className="text-xs text-slate-400">
-            A continuación se listan las planillas de haberes que han sido cerradas y pagadas en el sistema. Puedes marcar y controlar de manera estricta cuándo el colaborador ha entregado formalmente su <strong>Recibo por Honorarios (RHe)</strong> para efectos de control tributario.
-          </p>
+          {/* 6 Filtros */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 bg-[#0B1120] p-3.5 rounded-xl border border-[#1E2D4A]">
+            <select
+              value={histFilterAsistente}
+              onChange={(e) => setHistFilterAsistente(e.target.value)}
+              className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+            >
+              <option value="TODOS">Todos los colaboradores</option>
+              {asistentes.map((as) => (
+                <option key={as.id} value={as.id}>
+                  {as.nombreCompleto}
+                </option>
+              ))}
+            </select>
 
-          {liquidaciones.length === 0 ? (
-            <div className="text-center py-8 text-slate-400 border border-dashed border-[#1E2D4A] rounded-md">
+            <select
+              value={histFilterMes}
+              onChange={(e) => setHistFilterMes(e.target.value)}
+              className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+            >
+              <option value="TODOS">Todos los meses</option>
+              <option value="01">Enero</option>
+              <option value="02">Febrero</option>
+              <option value="03">Marzo</option>
+              <option value="04">Abril</option>
+              <option value="05">Mayo</option>
+              <option value="06">Junio</option>
+              <option value="07">Julio</option>
+              <option value="08">Agosto</option>
+              <option value="09">Septiembre</option>
+              <option value="10">Octubre</option>
+              <option value="11">Noviembre</option>
+              <option value="12">Diciembre</option>
+            </select>
+
+            <select
+              value={histFilterAnio}
+              onChange={(e) => setHistFilterAnio(e.target.value)}
+              className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums"
+            >
+              <option value="TODOS">Todos los años</option>
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={histFilterBloque}
+              onChange={(e) =>
+                setHistFilterBloque(e.target.value as 'TODOS' | 'QUINCENA' | 'FIN_MES')
+              }
+              className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+            >
+              <option value="TODOS">Todos los bloques</option>
+              <option value="QUINCENA">Quincena</option>
+              <option value="FIN_MES">Fin de mes</option>
+            </select>
+
+            <select
+              value={histFilterPagoEstado}
+              onChange={(e) =>
+                setHistFilterPagoEstado(e.target.value as 'TODOS' | PagoBloqueEstado)
+              }
+              className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+            >
+              <option value="TODOS">Todos los estados de pago</option>
+              <option value="pendiente">Pendiente</option>
+              <option value="parcial">Parcial</option>
+              <option value="pagado">Pagado</option>
+            </select>
+
+            <div className="flex items-center gap-1.5">
+              <select
+                value={histFilterRxhEstado}
+                onChange={(e) => setHistFilterRxhEstado(e.target.value as 'TODOS' | RxhEstado)}
+                className="flex-1 px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+              >
+                <option value="TODOS">Todos RxH</option>
+                <option value="pendiente">RxH pendiente</option>
+                <option value="recibido">RxH recibido</option>
+              </select>
+
+              {hasHistoryFilters && (
+                <button
+                  type="button"
+                  onClick={clearHistoryFilters}
+                  className="p-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 rounded-lg cursor-pointer"
+                  title="Limpiar filtros del historial"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <div className="text-center py-10 text-slate-400 border border-dashed border-[#1E2D4A] rounded-xl">
               <FileText className="w-8 h-8 mx-auto text-slate-500 mb-2" />
-              <p className="text-xs">No se registran planillas de liquidación cerradas en el sistema.</p>
+              <p className="text-sm font-bold text-slate-300">
+                {hasHistoryFilters
+                  ? 'No hay registros históricos que coincidan con los filtros seleccionados.'
+                  : 'Aún no hay liquidaciones registradas en el historial.'}
+              </p>
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-[#0B1120] border-b border-[#1E2D4A] text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                  <tr className="bg-[#0B1120] border-b border-[#1E2D4A] text-slate-300 font-bold">
                     <th className="p-3">Periodo</th>
                     <th className="p-3">Colaborador</th>
-                    <th className="p-3">Sueldo Fijo (RMV)</th>
-                    <th className="p-3">Total Bonos</th>
-                    <th className="p-3">Adelanto Quincena</th>
-                    <th className="p-3">Neto Transferir</th>
-                    <th className="p-3">Banco / Cuenta de Abono</th>
-                    <th className="p-3 text-center">Boleta PDF</th>
-                    <th className="p-3 text-center">RHe Quincena</th>
-                    <th className="p-3 text-center">RHe Fin de Mes</th>
+                    <th className="p-3">Base / Bonos</th>
+                    <th className="p-3">Quincena</th>
+                    <th className="p-3">Fin de mes</th>
+                    <th className="p-3">RxH Quincena</th>
+                    <th className="p-3">RxH Fin de mes</th>
+                    <th className="p-3 text-center">Boleta</th>
                     <th className="p-3 text-center">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E2D4A] text-slate-300">
-                  {liquidaciones.map((liq) => {
+                  {filteredHistory.map((liq) => {
                     const isEditing = editingLiqId === liq.id;
                     const isConfirmingDelete = confirmDeleteId === liq.id;
 
+                    const qProg = liq.quincenaProgramada ?? round2(liq.montoAdelantoQuincena || 0);
+                    const qPag = liq.quincenaPagada ?? round2(liq.montoAdelantoQuincena || 0);
+                    const qEst = liq.quincenaEstado || computePagoEstado(qProg, qPag);
+
+                    const fCalc = liq.finMesCalculado ?? round2(liq.montoTotal);
+                    const fPag =
+                      liq.finMesPagado ?? (liq.estado === 'PAGADO' ? round2(liq.montoTotal) : 0);
+                    const fEst = liq.finMesEstado || computePagoEstado(fCalc, fPag);
+
+                    const rxhQEst: RxhEstado =
+                      liq.rxhQuincenaEstado ||
+                      (liq.reciboAdelantoEntregado ? 'recibido' : 'pendiente');
+                    const rxhFEst: RxhEstado =
+                      liq.rxhFinMesEstado ||
+                      (liq.reciboHonorariosEntregado ? 'recibido' : 'pendiente');
+
                     if (isEditing) {
                       return (
-                        <tr key={liq.id} className="bg-[#1E2D4A]/50">
-                          <td className="p-3 font-mono font-bold text-white">{liq.mes}</td>
-                          <td className="p-3 font-semibold text-slate-200">{liq.asistenteNombre}</td>
-                          <td className="p-3">
-                            <div className="flex items-center gap-1">
-                              <span className="text-slate-400 font-bold">S/.</span>
-                              <input
-                                type="number"
-                                value={editSueldo}
-                                onChange={(e) => setEditSueldo(Number(e.target.value))}
-                                className="w-20 px-1.5 py-1 text-xs border border-[#1E2D4A] bg-[#0B1120] rounded focus:outline-none focus:border-amber-500 font-mono text-slate-100"
-                                placeholder="Sueldo"
-                              />
-                            </div>
+                        <tr key={liq.id} className="bg-[#16223B]/60">
+                          <td className="p-3 font-bold text-white tabular-nums">{liq.mes}</td>
+                          <td className="p-3 font-bold text-white">{liq.asistenteNombre}</td>
+                          <td className="p-3 space-y-1">
+                            <input
+                              type="number"
+                              value={editSueldo}
+                              onChange={(e) => setEditSueldo(Number(e.target.value))}
+                              className="w-24 px-2 py-1 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded text-white tabular-nums"
+                              title="Sueldo base"
+                            />
+                            <input
+                              type="number"
+                              value={editBonos}
+                              onChange={(e) => setEditBonos(Number(e.target.value))}
+                              className="w-24 px-2 py-1 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded text-emerald-300 tabular-nums"
+                              title="Total bonos"
+                            />
                           </td>
                           <td className="p-3">
-                            <div className="flex items-center gap-1">
-                              <span className="text-slate-400 font-bold">S/.</span>
-                              <input
-                                type="number"
-                                value={editBonos}
-                                onChange={(e) => setEditBonos(Number(e.target.value))}
-                                className="w-20 px-1.5 py-1 text-xs border border-[#1E2D4A] bg-[#0B1120] rounded focus:outline-none focus:border-amber-500 font-mono text-slate-100"
-                                placeholder="Bonos"
-                              />
-                            </div>
+                            <input
+                              type="number"
+                              value={editAdelanto}
+                              onChange={(e) => setEditAdelanto(Number(e.target.value))}
+                              className="w-24 px-2 py-1 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded text-amber-300 tabular-nums"
+                            />
                           </td>
-                          <td className="p-3">
-                            <div className="flex items-center gap-1">
-                              <span className="text-slate-400 font-bold">S/.</span>
-                              <input
-                                type="number"
-                                value={editAdelanto}
-                                onChange={(e) => setEditAdelanto(Number(e.target.value))}
-                                className="w-20 px-1.5 py-1 text-xs border border-[#1E2D4A] bg-[#0B1120] rounded focus:outline-none focus:border-amber-500 font-mono text-slate-100"
-                                placeholder="Adelanto"
-                              />
-                            </div>
-                          </td>
-                          <td className="p-3 font-mono font-bold text-white">
+                          <td className="p-3 font-bold text-white tabular-nums">
                             {formatPEN(editSueldo + editBonos - editAdelanto)}
                           </td>
-                          <td className="p-3 space-y-1.5">
+                          <td className="p-3 space-y-1" colSpan={2}>
                             <input
                               type="text"
                               value={editBanco}
                               onChange={(e) => setEditBanco(capitalizeWords(e.target.value))}
-                              className="w-full px-1.5 py-1 text-xs border border-[#1E2D4A] bg-[#0B1120] rounded focus:outline-none focus:border-amber-500 font-semibold text-slate-200 capitalize"
                               placeholder="Banco"
+                              className="w-full px-2 py-1 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded text-white"
                             />
                             <input
                               type="text"
                               value={editCuenta}
-                              onChange={(e) => setEditCuenta(capitalizeWords(e.target.value))}
-                              className="w-full px-1.5 py-0.5 text-[10px] border border-[#1E2D4A] bg-[#0B1120] rounded focus:outline-none focus:border-amber-500 font-mono text-slate-300 capitalize"
+                              onChange={(e) => setEditCuenta(e.target.value)}
                               placeholder="Cuenta"
-                            />
-                            <input
-                              type="text"
-                              value={editCci}
-                              onChange={(e) => setEditCci(e.target.value)}
-                              className="w-full px-1.5 py-0.5 text-[10px] border border-[#1E2D4A] bg-[#0B1120] rounded focus:outline-none focus:border-amber-500 font-mono text-slate-300"
-                              placeholder="CCI (opcional)"
+                              className="w-full px-2 py-1 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded text-white"
                             />
                           </td>
-                          <td className="p-3 text-center text-slate-500">-</td>
-                          <td className="p-3 text-center text-slate-500">-</td>
-                          <td className="p-3 text-center text-slate-500">-</td>
+                          <td className="p-3 text-center text-slate-500">—</td>
                           <td className="p-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
                               <button
+                                type="button"
                                 onClick={() => saveEditing(liq)}
-                                className="p-1 px-1.5 rounded bg-green-600 hover:bg-green-500 text-white font-bold text-[10px] uppercase flex items-center gap-0.5 cursor-pointer shadow-sm"
-                                title="Guardar cambios"
+                                className="px-2 py-1 bg-emerald-600 text-white rounded text-xs font-bold flex items-center gap-1 cursor-pointer"
                               >
                                 <Save className="w-3 h-3" />
                                 Guardar
                               </button>
                               <button
-                                onClick={cancelEditing}
-                                className="p-1 px-1.5 rounded bg-[#1E2D4A] hover:bg-slate-700 text-slate-300 font-bold text-[10px] uppercase flex items-center gap-0.5 cursor-pointer"
-                                title="Cancelar"
+                                type="button"
+                                onClick={() => setEditingLiqId(null)}
+                                className="px-2 py-1 bg-[#1E2D4A] text-slate-200 rounded text-xs font-bold flex items-center gap-1 cursor-pointer"
                               >
                                 <Undo2 className="w-3 h-3" />
-                                Cancelar
                               </button>
                             </div>
                           </td>
@@ -917,121 +1880,140 @@ MONTO NETO A TRANSFERIR:   S/. ${receiptDetails.totalPagar.toFixed(2)}
                     }
 
                     return (
-                      <tr key={liq.id} className="hover:bg-[#1E2D4A]/30 transition-colors">
-                        <td className="p-3 font-mono font-bold text-white">{liq.mes}</td>
-                        <td className="p-3 font-semibold text-slate-200">{liq.asistenteNombre}</td>
-                        <td className="p-3 font-mono">{formatPEN(liq.sueldoBasico)}</td>
-                        <td className="p-3 font-mono text-emerald-400 font-medium">+{formatPEN(liq.totalBonos)}</td>
-                        <td className="p-3 font-mono text-amber-400">
-                          {liq.montoAdelantoQuincena && liq.montoAdelantoQuincena > 0 ? `-${formatPEN(liq.montoAdelantoQuincena)}` : 'S/. 0.00'}
-                        </td>
-                        <td className="p-3 font-mono font-bold text-white">{formatPEN(liq.montoTotal)}</td>
+                      <tr key={liq.id} className="hover:bg-[#1E2D4A]/35 transition-colors">
+                        <td className="p-3 font-bold text-white tabular-nums">{liq.mes}</td>
                         <td className="p-3">
-                          <span className="font-semibold block text-slate-200">{liq.banco}</span>
-                          <span className="text-[10px] text-slate-400 font-mono block">Cuenta: {liq.numeroCuenta}</span>
-                          {liq.cci && <span className="text-[9px] text-slate-400 font-mono block">CCI: {liq.cci}</span>}
+                          <span className="font-bold text-white block">{liq.asistenteNombre}</span>
+                          <span className="text-[11px] text-slate-400">
+                            {liq.banco} · {maskSensitiveNumber(liq.numeroCuenta)}
+                          </span>
+                        </td>
+                        <td className="p-3 tabular-nums">
+                          <span className="block text-white font-bold">{formatPEN(liq.sueldoBasico)}</span>
+                          <span className="block text-emerald-400">+{formatPEN(liq.totalBonos)}</span>
+                        </td>
+                        <td className="p-3 tabular-nums space-y-1">
+                          <div className="font-bold text-white">
+                            {formatPEN(qPag)}{' '}
+                            <span className="text-slate-400 font-normal">/ {formatPEN(qProg)}</span>
+                          </div>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${getPagoBadgeClass(
+                              qEst
+                            )}`}
+                          >
+                            {getPagoLabel(qEst)}
+                          </span>
+                        </td>
+                        <td className="p-3 tabular-nums space-y-1">
+                          <div className="font-bold text-white">
+                            {formatPEN(fPag)}{' '}
+                            <span className="text-slate-400 font-normal">/ {formatPEN(fCalc)}</span>
+                          </div>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${getPagoBadgeClass(
+                              fEst
+                            )}`}
+                          >
+                            {getPagoLabel(fEst)}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!onUpdateLiquidacion) return;
+                              const next: RxhEstado =
+                                rxhQEst === 'recibido' ? 'pendiente' : 'recibido';
+                              onUpdateLiquidacion({
+                                ...liq,
+                                rxhQuincenaEstado: next,
+                                rxhQuincenaFecha:
+                                  next === 'recibido' ? liq.rxhQuincenaFecha || todayStr : '',
+                                reciboAdelantoEntregado: next === 'recibido',
+                              });
+                            }}
+                            className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${getRxhBadgeClass(
+                              rxhQEst
+                            )}`}
+                          >
+                            {rxhQEst === 'recibido' ? 'Recibido' : 'Pendiente'}
+                          </button>
+                          {liq.rxhQuincenaNumero && (
+                            <span className="block text-[11px] text-slate-400 mt-0.5">
+                              N° {liq.rxhQuincenaNumero}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!onUpdateLiquidacion) return;
+                              const next: RxhEstado =
+                                rxhFEst === 'recibido' ? 'pendiente' : 'recibido';
+                              onUpdateLiquidacion({
+                                ...liq,
+                                rxhFinMesEstado: next,
+                                rxhFinMesFecha:
+                                  next === 'recibido' ? liq.rxhFinMesFecha || todayStr : '',
+                                reciboHonorariosEntregado: next === 'recibido',
+                              });
+                            }}
+                            className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${getRxhBadgeClass(
+                              rxhFEst
+                            )}`}
+                          >
+                            {rxhFEst === 'recibido' ? 'Recibido' : 'Pendiente'}
+                          </button>
+                          {liq.rxhFinMesNumero && (
+                            <span className="block text-[11px] text-slate-400 mt-0.5">
+                              N° {liq.rxhFinMesNumero}
+                            </span>
+                          )}
                         </td>
                         <td className="p-3 text-center">
                           <button
+                            type="button"
                             onClick={() => handleDownloadPastPdf(liq)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#1E2D4A] bg-[#0B1120] hover:bg-[#1E2D4A] text-slate-200 text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors"
-                            title="Descargar PDF de Boleta"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#2A3B5C] bg-[#0B1120] hover:bg-[#1E2D4A] text-white text-xs font-bold cursor-pointer"
                           >
                             <FileText className="w-3.5 h-3.5 text-amber-400" />
                             PDF
                           </button>
                         </td>
-                        {/* RHe Quincena */}
-                        <td className="p-3 text-center">
-                          <button
-                            onClick={() => {
-                              if (onUpdateLiquidacion) {
-                                onUpdateLiquidacion({
-                                  ...liq,
-                                  reciboAdelantoEntregado: !liq.reciboAdelantoEntregado
-                                });
-                              }
-                            }}
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[9px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                              liq.reciboAdelantoEntregado
-                                ? 'bg-green-950/60 border-green-700/60 text-green-300 font-bold'
-                                : 'bg-[#0B1120] border-[#1E2D4A] text-slate-400 hover:bg-[#1E2D4A]'
-                            }`}
-                          >
-                            {liq.reciboAdelantoEntregado ? (
-                              <>
-                                <CheckCircle2 className="w-3 h-3 text-green-400" />
-                                Recibido ✓
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="w-3 h-3 text-slate-500" />
-                                Pendiente
-                              </>
-                            )}
-                          </button>
-                        </td>
-                        {/* RHe Fin de Mes */}
-                        <td className="p-3 text-center">
-                          <button
-                            onClick={() => {
-                              if (onUpdateLiquidacion) {
-                                onUpdateLiquidacion({
-                                  ...liq,
-                                  reciboHonorariosEntregado: !liq.reciboHonorariosEntregado
-                                });
-                              }
-                            }}
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[9px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                              liq.reciboHonorariosEntregado
-                                ? 'bg-green-950/60 border-green-700/60 text-green-300 font-bold'
-                                : 'bg-[#0B1120] border-[#1E2D4A] text-slate-400 hover:bg-[#1E2D4A]'
-                            }`}
-                          >
-                            {liq.reciboHonorariosEntregado ? (
-                              <>
-                                <CheckCircle2 className="w-3 h-3 text-green-400" />
-                                Recibido ✓
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="w-3 h-3 text-slate-500" />
-                                Pendiente
-                              </>
-                            )}
-                          </button>
-                        </td>
                         <td className="p-3 text-center">
                           {isConfirmingDelete ? (
-                            <div className="flex flex-col items-center justify-center gap-1 bg-red-950/60 p-1.5 rounded border border-red-800/60">
-                              <span className="text-[9px] font-bold text-red-300 animate-pulse uppercase mb-1">¿Seguro de eliminar?</span>
-                              <div className="flex gap-1.5">
-                                <button
-                                  onClick={() => confirmDelete(liq.id)}
-                                  className="px-2 py-0.5 bg-red-600 hover:bg-red-500 text-white rounded text-[9px] font-bold uppercase cursor-pointer"
-                                >
-                                  Sí
-                                </button>
-                                <button
-                                  onClick={cancelDelete}
-                                  className="px-2 py-0.5 bg-[#1E2D4A] hover:bg-slate-700 text-slate-200 rounded text-[9px] font-bold uppercase cursor-pointer"
-                                >
-                                  No
-                                </button>
-                              </div>
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => confirmDelete(liq.id)}
+                                className="px-2 py-1 bg-rose-600 text-white rounded text-xs font-bold cursor-pointer"
+                              >
+                                Sí
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-1 bg-[#1E2D4A] text-slate-200 rounded text-xs font-bold cursor-pointer"
+                              >
+                                No
+                              </button>
                             </div>
                           ) : (
                             <div className="flex items-center justify-center gap-1.5">
                               <button
+                                type="button"
                                 onClick={() => startEditing(liq)}
-                                className="p-1.5 rounded bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#1E2D4A] text-slate-300 hover:text-amber-400 cursor-pointer transition-colors"
+                                className="p-1.5 rounded-lg bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-300 hover:text-sky-300 cursor-pointer"
                                 title="Editar registro"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
                               <button
-                                onClick={() => handleDeleteClick(liq.id)}
-                                className="p-1.5 rounded bg-[#0B1120] hover:bg-red-950/50 border border-[#1E2D4A] text-slate-300 hover:text-red-400 cursor-pointer transition-colors"
+                                type="button"
+                                onClick={() => setConfirmDeleteId(liq.id)}
+                                className="p-1.5 rounded-lg bg-[#0B1120] hover:bg-rose-950/50 border border-[#2A3B5C] text-slate-300 hover:text-rose-300 cursor-pointer"
                                 title="Eliminar registro"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1049,132 +2031,105 @@ MONTO NETO A TRANSFERIR:   S/. ${receiptDetails.totalPagar.toFixed(2)}
         </div>
       </div>
 
-      {/* Custom Confirmation Modal */}
-      {confirmLiquidation && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
-          <div className="bg-[#111A2E] rounded-md border border-[#1E2D4A] shadow-2xl max-w-md w-full overflow-hidden">
+      {/* Modal de confirmación para liquidar bonos cerrados */}
+      {confirmBonosRow && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-2xl max-w-md w-full overflow-hidden">
             <div className="p-4 bg-[#0B1120] text-white flex justify-between items-center border-b border-[#1E2D4A]">
-              <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-                <Coins className="w-4 h-4 text-blue-400" />
-                Confirmar Registro de Pago
-              </span>
-              <button 
-                onClick={() => setConfirmLiquidation(null)}
-                className="text-slate-400 hover:text-white font-bold text-xs"
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                Liquidar bonos cerrados
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmBonosRow(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 ✕
               </button>
             </div>
-            
-            <div className="p-5 space-y-4">
-              <p className="text-xs text-slate-300 leading-relaxed">
-                ¿Confirmas que deseas registrar el pago de haberes y liquidar los bonos para <strong className="text-white">{confirmLiquidation.asistente.nombreCompleto}</strong> correspondiente al periodo <strong className="text-white">{selectedMonth}</strong>?
+
+            <div className="p-5 space-y-4 text-sm text-slate-300">
+              <p>
+                ¿Confirma la liquidación de{' '}
+                <strong className="text-white">{confirmBonosRow.closedCitas.length} cita(s)</strong>{' '}
+                en estado Cerrado para{' '}
+                <strong className="text-white">{confirmBonosRow.asistente.nombreCompleto}</strong> en
+                el periodo <strong className="text-white">{selectedMonth}</strong>?
               </p>
 
-              <div className="bg-[#0B1120] p-3.5 rounded border border-[#1E2D4A] space-y-2 text-xs font-mono">
+              <div className="bg-[#0B1120] p-3.5 rounded-xl border border-[#1E2D4A] space-y-1.5 text-xs tabular-nums">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Sueldo Fijo (RMV):</span>
-                  <span className="font-bold text-slate-100">{formatPEN(confirmLiquidation.sueldo)}</span>
+                  <span className="text-slate-400">Bonos por liquidar en este lote:</span>
+                  <span className="font-bold text-emerald-400">
+                    {formatPEN(confirmBonosRow.bonosPendientes)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Bonos por Citas:</span>
-                  <span className="font-bold text-emerald-400">+{formatPEN(confirmLiquidation.bonos)}</span>
+                  <span className="text-slate-400">Total bonos acumulados del periodo:</span>
+                  <span className="font-bold text-white">
+                    {formatPEN(confirmBonosRow.totalBonos)}
+                  </span>
                 </div>
-                <div className="flex justify-between border-t border-[#1E2D4A] pt-2 text-amber-400">
-                  <span>Adelanto Quincena (S/.):</span>
-                  <span className="font-bold">-{formatPEN(liqMontoAdelanto)}</span>
-                </div>
-                <div className="border-t border-[#1E2D4A] pt-2 flex justify-between font-bold text-white text-sm">
-                  <span>Monto Neto Fin de Mes:</span>
-                  <span className="text-amber-400">{formatPEN(confirmLiquidation.sueldo + confirmLiquidation.bonos - liqMontoAdelanto)}</span>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Saldo pendiente de planilla:</span>
+                  <span className="font-bold text-amber-300">
+                    {formatPEN(confirmBonosRow.saldoPendiente)}
+                  </span>
                 </div>
               </div>
 
-              {/* Form inputs for Adelanto */}
-              <div className="space-y-3 bg-amber-950/30 p-3.5 rounded border border-amber-800/40 text-xs">
-                <span className="font-bold uppercase tracking-wider text-amber-300 block text-[10px]">Detalle de Adelanto de Quincena</span>
-                
-                <div className="grid grid-cols-1 gap-2.5">
-                  <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Monto de Adelanto (S/.)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className="w-full px-2.5 py-1.5 border border-[#1E2D4A] bg-[#0B1120] rounded text-xs focus:ring-1 focus:ring-amber-500 focus:outline-none font-mono text-slate-100"
-                      placeholder="Ingrese monto si aplica adelanto (ej. 500)"
-                      value={liqMontoAdelanto || ''}
-                      onChange={(e) => {
-                        const val = Math.max(0, parseFloat(e.target.value) || 0);
-                        setLiqMontoAdelanto(val);
-                        setPreLiquidationAdvances(prev => ({
-                          ...prev,
-                          [confirmLiquidation.asistente.id]: val
-                        }));
-                      }}
-                    />
-                  </div>
-                  
-                  <div className="flex items-center gap-2 mt-1">
-                    <input
-                      type="checkbox"
-                      id="liqReciboAdelantoCheckbox"
-                      className="rounded text-amber-500 focus:ring-amber-500 h-3.5 w-3.5 cursor-pointer bg-[#0B1120] border-[#1E2D4A]"
-                      checked={liqReciboAdelanto}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setLiqReciboAdelanto(checked);
-                        setPreLiquidationRecibos(prev => ({
-                          ...prev,
-                          [confirmLiquidation.asistente.id]: checked
-                        }));
-                      }}
-                    />
-                    <label htmlFor="liqReciboAdelantoCheckbox" className="text-slate-300 font-medium cursor-pointer select-none">
-                      ¿Se recibió el Recibo por Honorarios (RHe) por este adelanto?
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              <p className="text-[10px] text-slate-400 italic">
-                * Al confirmar, las {confirmLiquidation.citas.length} citas en estado "Cerrado" pasarán automáticamente a "Liquidado" para este mes.
+              <p className="text-xs text-slate-400">
+                Al confirmar, las citas cerradas pasarán a estado «Liquidado» para evitar duplicidades. El registro del pago de quincena o fin de mes se administra por separado en sus respectivos bloques.
               </p>
             </div>
 
             <div className="p-4 bg-[#0B1120] border-t border-[#1E2D4A] flex justify-end gap-2.5">
               <button
-                onClick={() => setConfirmLiquidation(null)}
-                className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-slate-300 bg-[#1E2D4A] hover:bg-slate-700 border border-slate-700 rounded transition-colors cursor-pointer"
+                type="button"
+                onClick={() => setConfirmBonosRow(null)}
+                className="px-4 py-2 text-xs font-bold text-slate-200 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] rounded-lg cursor-pointer"
               >
                 Cancelar
               </button>
               <button
-                onClick={executeLiquidation}
-                className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-white bg-amber-500 hover:bg-amber-600 rounded shadow-sm transition-colors cursor-pointer font-bold"
+                type="button"
+                onClick={executeBonosLiquidation}
+                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg cursor-pointer"
               >
-                Registrar Pago
+                Confirmar liquidación de bonos
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Floating Notification Toast */}
+      {/* Notificación flotante */}
       {notification && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 p-4 rounded-md shadow-2xl border animate-fade-in bg-[#111A2E] border-[#1E2D4A] max-w-sm text-slate-100">
-          <div className={`p-1 rounded-full shrink-0 ${notification.type === 'success' ? 'bg-green-950 text-green-400' : 'bg-red-950 text-red-400'}`}>
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 p-4 rounded-xl shadow-2xl border bg-[#111A2E] border-[#1E2D4A] max-w-sm text-slate-100">
+          <div
+            className={`p-1 rounded-full shrink-0 ${
+              notification.type === 'success'
+                ? 'bg-emerald-950 text-emerald-400'
+                : 'bg-rose-950 text-rose-400'
+            }`}
+          >
             {notification.type === 'success' ? (
               <CheckCircle2 className="w-5 h-5" />
             ) : (
               <AlertCircle className="w-5 h-5" />
             )}
           </div>
-          <div className="text-xs font-medium text-slate-200 flex-1 leading-normal">{notification.message}</div>
-          <button onClick={() => setNotification(null)} className="text-slate-400 hover:text-white shrink-0 font-bold ml-1 text-xs">✕</button>
+          <div className="text-xs font-bold text-slate-100 flex-1">{notification.message}</div>
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            className="text-slate-400 hover:text-white shrink-0 font-bold text-xs cursor-pointer"
+          >
+            ✕
+          </button>
         </div>
       )}
-
     </div>
   );
 }

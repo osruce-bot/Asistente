@@ -3,85 +3,188 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
-import { 
-  Settings, 
-  Coins, 
-  TrendingUp, 
-  CheckCircle2, 
-  AlertCircle, 
-  RefreshCw, 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Settings,
+  Coins,
+  TrendingUp,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
   Info,
   Sliders,
-  DollarSign,
-  Lock,
-  KeyRound,
   Trash2,
   Plus,
   Users,
-  ShieldAlert
+  ShieldAlert,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  Calendar,
+  Building2,
 } from 'lucide-react';
-import { ConfigGeneral, AccesoUsuario } from '../types';
+import {
+  ConfigGeneral,
+  AccesoUsuario,
+  RmvHistoryEntry,
+  PermisosAsistente,
+  DEFAULT_PERMISOS_ASISTENTE,
+} from '../types';
 import { formatPEN } from '../utils/currency';
+import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
 import { capitalizeWords } from '../utils/string';
+import { getActiveRmvForDate, getEffectiveRmvHistory } from '../utils/payroll';
 
 interface ConfigManagerProps {
   config: ConfigGeneral;
   onSaveConfig: (newConfig: ConfigGeneral) => void;
   isSyncing: boolean;
+  userRole?: 'admin' | 'asistente' | null;
 }
 
 export default function ConfigManager({
   config,
   onSaveConfig,
-  isSyncing
+  userRole = 'admin',
 }: ConfigManagerProps) {
-  const [rmvVigente, setRmvVigente] = useState(config.rmvVigente);
+  if (userRole !== 'admin') {
+    return (
+      <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-2xl p-8 text-center space-y-2">
+        <ShieldAlert className="w-8 h-8 text-amber-400 mx-auto" />
+        <h3 className="text-base font-bold text-white">Acceso restringido</h3>
+        <p className="text-sm text-slate-400">
+          El módulo de Configuración está disponible exclusivamente para el perfil Administrador.
+        </p>
+      </div>
+    );
+  }
+
+  const todayStr = getLocalDateString();
+
+  // Sección 1: Historial RMV
+  const [historialRmv, setHistorialRmv] = useState<RmvHistoryEntry[]>(() =>
+    getEffectiveRmvHistory(config)
+  );
+  const [newRmvMonto, setNewRmvMonto] = useState<string>('');
+  const [newRmvFecha, setNewRmvFecha] = useState<string>(todayStr);
+  const [newRmvObs, setNewRmvObs] = useState<string>('');
+  const [rmvError, setRmvError] = useState<string>('');
+
+  // Sección 2: Bonos
   const [bonoVenta, setBonoVenta] = useState(config.bonoVentaPredeterminado);
   const [bonoAlquiler, setBonoAlquiler] = useState(config.bonoAlquilerPredeterminado);
-  const [claveAdmin, setClaveAdmin] = useState(config.claveAdmin || 'admin123');
-  const [claveAsistente, setClaveAsistente] = useState(config.claveAsistente || 'asistente123');
-  const [successMsg, setSuccessMsg] = useState('');
 
-  // Allowed Accesses Profiles list
+  // Sección 3: Usuarios y perfiles
   const [accesos, setAccesos] = useState<AccesoUsuario[]>(() => {
-    return config.accesosPermitidos || [
-      { id: 'acc-1', nombre: 'Oscar Russo', usuario: 'oscar', rol: 'admin', clave: 'admin123' },
-      { id: 'acc-2', nombre: 'Asistente Principal', usuario: 'asistente', rol: 'asistente', clave: 'asistente123' }
-    ];
+    return (
+      config.accesosPermitidos || [
+        {
+          id: 'acc-1',
+          nombre: 'Oscar Russo',
+          usuario: 'oscar',
+          rol: 'admin',
+          clave: config.claveAdmin || 'admin123',
+        },
+        {
+          id: 'acc-2',
+          nombre: 'Asistente Principal',
+          usuario: 'asistente',
+          rol: 'asistente',
+          clave: config.claveAsistente || 'asistente123',
+        },
+      ]
+    );
   });
-
-  // State for adding new access
   const [nuevoNombre, setNuevoNombre] = useState('');
   const [nuevoUsuario, setNuevoUsuario] = useState('');
   const [nuevoRol, setNuevoRol] = useState<'admin' | 'asistente'>('asistente');
   const [nuevaClave, setNuevaClave] = useState('');
+  const [showNewClave, setShowNewClave] = useState(false);
+  const [revealedIds, setRevealedIds] = useState<{ [id: string]: boolean }>({});
   const [errorAcceso, setErrorAcceso] = useState('');
 
-  // Keep local state in sync when cloud config loads
+  // Sección 4: Permisos operativos de Asistente
+  const [permisosAsistente, setPermisosAsistente] = useState<PermisosAsistente>(() => ({
+    ...DEFAULT_PERMISOS_ASISTENTE,
+    ...(config.permisosAsistente || {}),
+  }));
+
+  // Sección 5: Datos generales de empresa
+  const [nombreEmpresa, setNombreEmpresa] = useState(
+    config.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo'
+  );
+  const [rucEmpresa, setRucEmpresa] = useState(config.rucEmpresa || '10077932823');
+
+  // Confirmación antes de guardar y mensajes
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
+
   useEffect(() => {
-    setRmvVigente(config.rmvVigente);
+    setHistorialRmv(getEffectiveRmvHistory(config));
     setBonoVenta(config.bonoVentaPredeterminado);
     setBonoAlquiler(config.bonoAlquilerPredeterminado);
-    setClaveAdmin(config.claveAdmin || 'admin123');
-    setClaveAsistente(config.claveAsistente || 'asistente123');
     if (config.accesosPermitidos) {
       setAccesos(config.accesosPermitidos);
     }
+    setPermisosAsistente({
+      ...DEFAULT_PERMISOS_ASISTENTE,
+      ...(config.permisosAsistente || {}),
+    });
+    setNombreEmpresa(config.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo');
+    setRucEmpresa(config.rucEmpresa || '10077932823');
   }, [config]);
+
+  const sortedHistory = useMemo(
+    () =>
+      [...historialRmv].sort((a, b) => {
+        const cmp = a.fechaVigencia.localeCompare(b.fechaVigencia);
+        if (cmp !== 0) return cmp;
+        return (a.fechaRegistro || '').localeCompare(b.fechaRegistro || '');
+      }),
+    [historialRmv]
+  );
+
+  const currentEffectiveRmv = useMemo(
+    () => getActiveRmvForDate(sortedHistory, todayStr, config.rmvVigente),
+    [sortedHistory, todayStr, config.rmvVigente]
+  );
+
+  const handleAddRmvEntry = () => {
+    setRmvError('');
+    const montoNum = parseFloat(newRmvMonto);
+    if (!Number.isFinite(montoNum) || montoNum <= 0) {
+      setRmvError('Ingrese un monto de RMV válido mayor a cero.');
+      return;
+    }
+    if (!newRmvFecha) {
+      setRmvError('Seleccione la fecha de inicio de vigencia.');
+      return;
+    }
+
+    const entry: RmvHistoryEntry = {
+      id: `rmv-${Date.now()}`,
+      monto: Math.round(montoNum * 100) / 100,
+      fechaVigencia: newRmvFecha,
+      observacion: newRmvObs.trim() || 'Actualización de RMV',
+      fechaRegistro: new Date().toISOString(),
+    };
+
+    const nextHistory = [...sortedHistory, entry];
+    setHistorialRmv(nextHistory);
+    setNewRmvMonto('');
+    setNewRmvObs('');
+  };
 
   const handleAddAcceso = () => {
     setErrorAcceso('');
     if (!nuevoNombre.trim() || !nuevoUsuario.trim() || !nuevaClave.trim()) {
-      setErrorAcceso('Por favor complete todos los campos para registrar el acceso.');
+      setErrorAcceso('Complete nombre, usuario y contraseña para habilitar el acceso.');
       return;
     }
 
     const usuarioLower = nuevoUsuario.trim().toLowerCase();
-
-    // Check if username already exists
-    if (accesos.some(acc => acc.usuario.toLowerCase() === usuarioLower)) {
-      setErrorAcceso('El nombre de usuario ya existe en el sistema.');
+    if (accesos.some((acc) => acc.usuario.toLowerCase() === usuarioLower)) {
+      setErrorAcceso('Ese nombre de usuario ya existe en el sistema.');
       return;
     }
 
@@ -90,12 +193,10 @@ export default function ConfigManager({
       nombre: nuevoNombre.trim(),
       usuario: usuarioLower,
       rol: nuevoRol,
-      clave: nuevaClave.trim()
+      clave: nuevaClave.trim(),
     };
 
     setAccesos([...accesos, nuevoAcceso]);
-    
-    // Clear inputs
     setNuevoNombre('');
     setNuevoUsuario('');
     setNuevoRol('asistente');
@@ -103,371 +204,669 @@ export default function ConfigManager({
   };
 
   const handleDeleteAcceso = (id: string) => {
-    const target = accesos.find(a => a.id === id);
+    const target = accesos.find((a) => a.id === id);
     if (!target) return;
 
     if (target.usuario === 'oscar') {
-      setErrorAcceso('Por medidas de seguridad, el usuario principal "oscar" no se puede eliminar.');
+      setErrorAcceso('Por seguridad, el usuario principal "oscar" no puede eliminarse.');
       return;
     }
 
-    const adminsCount = accesos.filter(a => a.rol === 'admin').length;
+    const adminsCount = accesos.filter((a) => a.rol === 'admin').length;
     if (target.rol === 'admin' && adminsCount <= 1) {
-      setErrorAcceso('Debe mantener al menos un usuario con el rol de Administrador.');
+      setErrorAcceso('Debe existir al menos un usuario con perfil Administrador.');
       return;
     }
 
-    setAccesos(accesos.filter(a => a.id !== id));
+    setAccesos(accesos.filter((a) => a.id !== id));
   };
 
   const handlePasswordChange = (id: string, newPassword: string) => {
-    setAccesos(prev => prev.map(acc => {
-      if (acc.id === id) {
-        return { ...acc, clave: newPassword };
-      }
-      return acc;
-    }));
+    setAccesos((prev) =>
+      prev.map((acc) => (acc.id === id ? { ...acc, clave: newPassword } : acc))
+    );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSuccessMsg('');
-
-    // Sincronizar claves globales heredadas con los perfiles del listado para evitar inconsistencias
-    const oscarProfile = accesos.find(a => a.usuario === 'oscar');
-    const assistantProfile = accesos.find(a => a.rol === 'asistente');
-    const finalClaveAdmin = oscarProfile ? oscarProfile.clave : claveAdmin;
-    const finalClaveAsistente = assistantProfile ? assistantProfile.clave : claveAsistente;
+  const handleSaveConfirmed = () => {
+    const oscarProfile = accesos.find((a) => a.usuario === 'oscar');
+    const assistantProfile = accesos.find((a) => a.rol === 'asistente');
+    const finalClaveAdmin = oscarProfile ? oscarProfile.clave : config.claveAdmin || 'admin123';
+    const finalClaveAsistente = assistantProfile
+      ? assistantProfile.clave
+      : config.claveAsistente || 'asistente123';
 
     onSaveConfig({
-      rmvVigente: Number(rmvVigente),
+      rmvVigente: currentEffectiveRmv,
       bonoVentaPredeterminado: Number(bonoVenta),
       bonoAlquilerPredeterminado: Number(bonoAlquiler),
       claveAdmin: finalClaveAdmin,
       claveAsistente: finalClaveAsistente,
-      accesosPermitidos: accesos
+      accesosPermitidos: accesos,
+      historialRmv: sortedHistory,
+      permisosAsistente,
+      nombreEmpresa: nombreEmpresa.trim() || 'Oscar Russo · RE/MAX Power Expo',
+      rucEmpresa: rucEmpresa.trim() || '10077932823',
     });
 
-    setSuccessMsg('Configuración global y accesos permitidos actualizados correctamente.');
+    setConfirmSaveOpen(false);
+    setSuccessMsg('Configuración guardada y sincronizada correctamente.');
     setTimeout(() => setSuccessMsg(''), 4000);
   };
 
   const resetToPeruDefaults = () => {
-    setRmvVigente(1130);
+    const defaultHistory: RmvHistoryEntry[] = sortedHistory.some((h) => h.monto === 1130 && h.fechaVigencia === todayStr)
+      ? sortedHistory
+      : [
+          ...sortedHistory,
+          {
+            id: `rmv-${Date.now()}`,
+            monto: 1130,
+            fechaVigencia: todayStr,
+            observacion: 'RMV de ley Perú (restauración)',
+            fechaRegistro: new Date().toISOString(),
+          },
+        ];
+
+    setHistorialRmv(defaultHistory);
     setBonoVenta(150);
     setBonoAlquiler(80);
-    setClaveAdmin('admin123');
-    setClaveAsistente('asistente123');
-    const defaultAccesos: AccesoUsuario[] = [
-      { id: 'acc-1', nombre: 'Oscar Russo', usuario: 'oscar', rol: 'admin', clave: 'admin123' },
-      { id: 'acc-2', nombre: 'Asistente Principal', usuario: 'asistente', rol: 'asistente', clave: 'asistente123' }
-    ];
-    setAccesos(defaultAccesos);
-    
+    setPermisosAsistente(DEFAULT_PERMISOS_ASISTENTE);
+
     onSaveConfig({
+      ...config,
       rmvVigente: 1130,
       bonoVentaPredeterminado: 150,
       bonoAlquilerPredeterminado: 80,
-      claveAdmin: 'admin123',
-      claveAsistente: 'asistente123',
-      accesosPermitidos: defaultAccesos
+      historialRmv: defaultHistory,
+      permisosAsistente: DEFAULT_PERMISOS_ASISTENTE,
+      nombreEmpresa: nombreEmpresa.trim() || 'Oscar Russo · RE/MAX Power Expo',
+      rucEmpresa: rucEmpresa.trim() || '10077932823',
+      accesosPermitidos: accesos,
     });
 
-    setSuccessMsg('Valores estándar de ley restaurados con éxito.');
+    setSuccessMsg('Valores estándar de ley restaurados conservando el historial previo.');
     setTimeout(() => setSuccessMsg(''), 4000);
   };
 
   return (
     <div className="w-full space-y-6 animate-fade-in" id="config_manager_root">
-      
-      {/* Alert banner */}
       {successMsg && (
-        <div className="p-4 bg-[#111A2E] border border-blue-500/30 rounded-md flex items-start gap-2 text-blue-300 animate-fade-in" id="config_success">
-          <CheckCircle2 className="w-5 h-5 shrink-0 text-blue-400" />
-          <div className="text-xs font-semibold">{successMsg}</div>
+        <div
+          className="p-4 bg-emerald-950/40 border border-emerald-500/40 rounded-xl flex items-start gap-2.5 text-emerald-200 animate-fade-in"
+          id="config_success"
+        >
+          <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
+          <div className="text-sm font-bold">{successMsg}</div>
         </div>
       )}
 
-      {/* Main Form container */}
-      <div className="bg-[#111A2E] rounded-md border border-[#1E2D4A] shadow-sm overflow-hidden">
-        <div className="p-4 bg-[#0B1120] border-b border-[#1E2D4A] text-white flex justify-between items-center">
-          <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-            <Settings className="w-4 h-4 text-blue-400" />
-            Configuración Global de Compensación y Ley
-          </span>
-          <button
-            type="button"
-            onClick={resetToPeruDefaults}
-            className="text-[10px] bg-[#1E2D4A] hover:bg-slate-700 text-slate-200 font-bold uppercase px-2.5 py-1 rounded cursor-pointer transition-colors flex items-center gap-1"
-          >
-            <RefreshCw className="w-3 h-3" />
-            Restaurar Valores Ley
-          </button>
+      {/* Cabecera */}
+      <div className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <Settings className="w-5 h-5 text-sky-400" />
+            Configuración del sistema
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+            Administración de historial salarial (RMV), bonos por cierre, usuarios, permisos y datos corporativos.
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
-          <div className="space-y-4">
-            
-            {/* 1. RMV Vigente */}
-            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-md grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-              <div className="md:col-span-2 space-y-1">
-                <h4 className="text-xs font-bold text-slate-200 uppercase flex items-center gap-1.5">
-                  <Coins className="w-4 h-4 text-blue-400" />
-                  Sueldo Mínimo Vital (RMV) Vigente *
-                </h4>
-                <p className="text-[11px] text-slate-400">
-                  Establece el sueldo básico mensual permanente a pagar a la asistente de captación. En Perú, la Remuneración Mínima Vital vigente de ley es de S/ 1,130. Si el gobierno actualiza este valor, modifícalo aquí para actualizar de forma inmediata todas las planillas.
-                </p>
+        <button
+          type="button"
+          onClick={resetToPeruDefaults}
+          className="px-3.5 py-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 text-xs font-bold rounded-lg cursor-pointer transition-colors flex items-center gap-1.5"
+        >
+          <RefreshCw className="w-3.5 h-3.5 text-sky-400" />
+          Restaurar valores de ley
+        </button>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          setConfirmSaveOpen(true);
+        }}
+        className="space-y-6"
+      >
+        {/* SECCIÓN 1: Historial de remuneraciones y fechas de vigencia */}
+        <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
+          <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A] flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Coins className="w-4 h-4 text-sky-400" />
+              1. Historial de remuneraciones (RMV) y fechas de vigencia
+            </h3>
+            <div className="text-xs bg-[#16223B] border border-[#2A3B5C] px-3 py-1 rounded-lg text-slate-200 tabular-nums">
+              RMV vigente hoy: <strong className="text-emerald-400">{formatPEN(currentEffectiveRmv)}</strong>
+            </div>
+          </div>
+
+          <div className="p-5 space-y-5">
+            <p className="text-xs sm:text-sm text-slate-400">
+              Registre cada variación del sueldo mínimo con su fecha exacta de inicio de vigencia. Los valores anteriores nunca se eliminan ni sobrescriben, permitiendo calcular el sueldo proporcional en meses con cambios.
+            </p>
+
+            {rmvError && (
+              <div className="p-3 bg-rose-950/40 border border-rose-500/40 rounded-xl text-rose-200 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{rmvError}</span>
+              </div>
+            )}
+
+            {/* Formulario para agregar nueva vigencia RMV */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-[#0B1120] p-4 rounded-xl border border-[#1E2D4A] items-end">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Nuevo importe RMV (S/)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  value={newRmvMonto}
+                  onChange={(e) => setNewRmvMonto(e.target.value)}
+                  placeholder="Ej. 1200.00"
+                  className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+                />
               </div>
 
               <div>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none font-mono text-xs font-bold text-slate-400">
-                    S/
-                  </span>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={rmvVigente || ''}
-                    onChange={(e) => setRmvVigente(e.target.value === '' ? 0 : Number(e.target.value))}
-                    className="block w-full pl-8 pr-3 py-2 text-sm bg-[#111A2E] border border-[#1E2D4A] rounded-md focus:outline-none focus:border-amber-500 text-amber-400 font-mono font-bold text-right"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 2. Bono Venta Predeterminado */}
-            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-md grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-              <div className="md:col-span-2 space-y-1">
-                <h4 className="text-xs font-bold text-slate-200 uppercase flex items-center gap-1.5">
-                  <TrendingUp className="w-4 h-4 text-blue-400" />
-                  Bono Predeterminado de Venta *
-                </h4>
-                <p className="text-[11px] text-slate-400">
-                  Indica el monto estándar en soles a pagar de incentivo/comisión variable al asistente cuando una cita de captación agendada resulta en un cierre efectivo de venta de propiedad.
-                </p>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Inicio de vigencia
+                </label>
+                <input
+                  type="date"
+                  value={newRmvFecha}
+                  onChange={(e) => setNewRmvFecha(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+                />
               </div>
 
               <div>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none font-mono text-xs font-bold text-slate-400">
-                    S/
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={bonoVenta || ''}
-                    onChange={(e) => setBonoVenta(e.target.value === '' ? 0 : Number(e.target.value))}
-                    className="block w-full pl-8 pr-3 py-2 text-sm bg-[#111A2E] border border-[#1E2D4A] rounded-md focus:outline-none focus:border-amber-500 text-amber-400 font-mono font-bold text-right"
-                  />
-                </div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Referencia (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={newRmvObs}
+                  onChange={(e) => setNewRmvObs(e.target.value)}
+                  placeholder="Ej. D.S. 006-2024-TR"
+                  className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white focus:outline-none focus:border-sky-400"
+                />
               </div>
+
+              <button
+                type="button"
+                onClick={handleAddRmvEntry}
+                className="py-2 px-4 bg-[#004CE6] hover:bg-[#003EC2] text-white text-xs font-bold rounded-lg cursor-pointer flex items-center justify-center gap-1.5 h-[38px]"
+              >
+                <Plus className="w-4 h-4" />
+                Agregar variación
+              </button>
             </div>
 
-            {/* 3. Bono Alquiler Predeterminado */}
-            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-md grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-              <div className="md:col-span-2 space-y-1">
-                <h4 className="text-xs font-bold text-slate-200 uppercase flex items-center gap-1.5">
-                  <Sliders className="w-4 h-4 text-blue-400" />
-                  Bono Predeterminado de Alquiler *
-                </h4>
-                <p className="text-[11px] text-slate-400">
-                  Indica el monto estándar en soles a pagar de incentivo/comisión variable al asistente cuando una cita de captación agendada resulta en un cierre efectivo de alquiler.
-                </p>
-              </div>
+            {/* Tabla cronológica inmutable de historial */}
+            <div className="overflow-x-auto border border-[#1E2D4A] rounded-xl bg-[#0B1120]">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-[#111A2E] border-b border-[#1E2D4A] text-slate-300 text-xs font-bold">
+                    <th className="px-4 py-2.5">Fecha de vigencia</th>
+                    <th className="px-4 py-2.5">Importe RMV</th>
+                    <th className="px-4 py-2.5">Referencia</th>
+                    <th className="px-4 py-2.5 text-right">Estado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1E2D4A] text-slate-200">
+                  {sortedHistory.map((item, idx) => {
+                    const isFuture = item.fechaVigencia > todayStr;
+                    const isLatestPastOrToday =
+                      !isFuture &&
+                      (idx === sortedHistory.length - 1 ||
+                        sortedHistory[idx + 1].fechaVigencia > todayStr);
 
-              <div>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none font-mono text-xs font-bold text-slate-400">
-                    S/
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={bonoAlquiler || ''}
-                    onChange={(e) => setBonoAlquiler(e.target.value === '' ? 0 : Number(e.target.value))}
-                    className="block w-full pl-8 pr-3 py-2 text-sm bg-[#111A2E] border border-[#1E2D4A] rounded-md focus:outline-none focus:border-amber-500 text-amber-400 font-mono font-bold text-right"
-                  />
-                </div>
-              </div>
+                    return (
+                      <tr key={item.id} className="hover:bg-[#1E2D4A]/30">
+                        <td className="px-4 py-2.5 font-bold tabular-nums flex items-center gap-2">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          {formatToDDMMYYYY(item.fechaVigencia)}
+                        </td>
+                        <td className="px-4 py-2.5 font-bold text-white tabular-nums">
+                          {formatPEN(item.monto)}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-400">
+                          {item.observacion || 'Registro histórico'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {isLatestPastOrToday ? (
+                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                              Vigente actual
+                            </span>
+                          ) : isFuture ? (
+                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35">
+                              Programado
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded text-xs bg-slate-500/15 text-slate-400 border border-slate-500/30">
+                              Histórico
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
+          </div>
+        </section>
 
-            {/* 4. Gestión de Accesos Permitidos */}
-            <div className="pt-6 border-t border-[#1E2D4A] mt-6 space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-blue-400" />
-                Gestión de Accesos Permitidos (Perfiles Autorizados)
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                Registre o elimine perfiles de colaboradores para permitirles ingresar al sistema bajo su propio nombre y rol. Cada usuario ingresará seleccionando su perfil o ingresando su nombre de usuario y contraseña definida desde esta pestaña.
+        {/* SECCIÓN 2: Bonos por venta y alquiler */}
+        <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
+          <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A]">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-sky-400" />
+              2. Bonos por venta y alquiler
+            </h3>
+          </div>
+
+          <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-2">
+              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-emerald-400" />
+                Bono predeterminado por cierre de venta (S/)
+              </label>
+              <p className="text-xs text-slate-400">
+                Monto aplicado a los nuevos registros de venta que concreten cierre.
               </p>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={bonoVenta || ''}
+                onChange={(e) => setBonoVenta(e.target.value === '' ? 0 : Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums focus:outline-none focus:border-sky-400"
+              />
+            </div>
 
-              {errorAcceso && (
-                <div className="p-3 bg-red-950/60 border border-red-800/60 rounded-md text-red-300 text-xs font-semibold animate-fade-in flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorAcceso}</span>
+            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-2">
+              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <Sliders className="w-4 h-4 text-sky-400" />
+                Bono predeterminado por cierre de alquiler (S/)
+              </label>
+              <p className="text-xs text-slate-400">
+                Monto aplicado a los nuevos registros de alquiler que concreten cierre.
+              </p>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={bonoAlquiler || ''}
+                onChange={(e) =>
+                  setBonoAlquiler(e.target.value === '' ? 0 : Number(e.target.value))
+                }
+                className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums focus:outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* SECCIÓN 3: Usuarios y perfiles */}
+        <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
+          <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A]">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Users className="w-4 h-4 text-sky-400" />
+              3. Usuarios y perfiles de acceso
+            </h3>
+          </div>
+
+          <div className="p-5 space-y-4">
+            {errorAcceso && (
+              <div className="p-3 bg-rose-950/40 border border-rose-500/40 rounded-xl text-rose-200 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{errorAcceso}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {/* Alta de usuario */}
+              <div className="lg:col-span-1 bg-[#0B1120] p-4 border border-[#1E2D4A] rounded-xl space-y-3">
+                <h4 className="text-xs font-bold text-slate-200 border-b border-[#1E2D4A] pb-2 flex items-center gap-1.5">
+                  <Plus className="w-4 h-4 text-sky-400" />
+                  Nuevo usuario autorizado
+                </h4>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Nombre completo</label>
+                  <input
+                    type="text"
+                    value={nuevoNombre}
+                    onChange={(e) => setNuevoNombre(capitalizeWords(e.target.value))}
+                    placeholder="Ej. Lucía Paredes"
+                    className="w-full px-3 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white capitalize"
+                  />
                 </div>
-              )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                
-                {/* Form to add access */}
-                <div className="lg:col-span-1 bg-[#0B1120] p-4 border border-[#1E2D4A] rounded-md space-y-3">
-                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5 border-b border-[#1E2D4A] pb-2">
-                    <Plus className="w-3.5 h-3.5 text-blue-400" />
-                    Registrar Nuevo Acceso
-                  </h4>
-                  
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase">Nombre Completo</label>
-                    <input 
-                      type="text"
-                      value={nuevoNombre}
-                      onChange={(e) => setNuevoNombre(capitalizeWords(e.target.value))}
-                      placeholder="Ej. María Morales"
-                      className="block w-full px-2.5 py-1.5 text-xs bg-[#111A2E] border border-[#1E2D4A] rounded focus:outline-none focus:border-amber-500 text-slate-100 capitalize"
-                    />
-                  </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Usuario</label>
+                  <input
+                    type="text"
+                    value={nuevoUsuario}
+                    onChange={(e) => setNuevoUsuario(e.target.value.toLowerCase())}
+                    placeholder="Ej. lucia"
+                    className="w-full px-3 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white lowercase"
+                  />
+                </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase">Nombre de Usuario (Login)</label>
-                    <input 
-                      type="text"
-                      value={nuevoUsuario}
-                      onChange={(e) => setNuevoUsuario(e.target.value)}
-                      placeholder="Ej. maria"
-                      className="block w-full px-2.5 py-1.5 text-xs bg-[#111A2E] border border-[#1E2D4A] rounded focus:outline-none focus:border-amber-500 text-slate-100 font-mono font-bold lowercase"
-                    />
-                  </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Perfil</label>
+                  <select
+                    value={nuevoRol}
+                    onChange={(e) => setNuevoRol(e.target.value as 'admin' | 'asistente')}
+                    className="w-full px-3 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+                  >
+                    <option value="asistente">Asistente (operativo)</option>
+                    <option value="admin">Administrador (acceso total)</option>
+                  </select>
+                </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase">Rol de Acceso</label>
-                    <select 
-                      value={nuevoRol}
-                      onChange={(e) => setNuevoRol(e.target.value as 'admin' | 'asistente')}
-                      className="block w-full px-2.5 py-1.5 text-xs bg-[#111A2E] border border-[#1E2D4A] rounded focus:outline-none focus:border-amber-500 text-slate-100 font-semibold"
-                    >
-                      <option value="asistente">Asistente de Captaciones</option>
-                      <option value="admin">Administrador (Acceso Total)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase">Clave / PIN de Entrada</label>
-                    <input 
-                      type="text"
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Contraseña</label>
+                  <div className="relative">
+                    <input
+                      type={showNewClave ? 'text' : 'password'}
                       value={nuevaClave}
                       onChange={(e) => setNuevaClave(e.target.value)}
-                      placeholder="Ej. maria123"
-                      className="block w-full px-2.5 py-1.5 text-xs bg-[#111A2E] border border-[#1E2D4A] rounded focus:outline-none focus:border-amber-500 text-slate-100 font-mono"
+                      placeholder="Definir contraseña"
+                      className="w-full pl-3 pr-9 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewClave((p) => !p)}
+                      className="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-white cursor-pointer"
+                      aria-label={showNewClave ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    >
+                      {showNewClave ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={handleAddAcceso}
-                    className="w-full mt-2 py-1.5 bg-[#1E2D4A] hover:bg-slate-700 text-white font-bold text-[10px] uppercase tracking-wider rounded transition-colors flex items-center justify-center gap-1 cursor-pointer shadow-xs"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Habilitar Acceso
-                  </button>
                 </div>
 
-                {/* Table list of registered accesses */}
-                <div className="lg:col-span-2 border border-[#1E2D4A] rounded-md overflow-hidden bg-[#0B1120]">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs text-slate-300">
-                      <thead className="bg-[#111A2E] uppercase text-[10px] text-slate-400 font-bold border-b border-[#1E2D4A]">
-                        <tr>
-                          <th className="px-4 py-2.5">Nombre</th>
-                          <th className="px-4 py-2.5">Usuario</th>
-                          <th className="px-4 py-2.5 text-center">Rol</th>
-                          <th className="px-4 py-2.5">Contraseña</th>
-                          <th className="px-4 py-2.5 text-center">Operación</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#1E2D4A]">
-                        {accesos.map((acc) => (
+                <button
+                  type="button"
+                  onClick={handleAddAcceso}
+                  className="w-full py-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-white text-xs font-bold rounded-lg cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5 text-sky-400" />
+                  Agregar usuario
+                </button>
+              </div>
+
+              {/* Listado de usuarios con contraseñas ocultas por defecto */}
+              <div className="lg:col-span-2 border border-[#1E2D4A] rounded-xl overflow-hidden bg-[#0B1120]">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300">
+                    <thead className="bg-[#111A2E] text-slate-300 font-bold border-b border-[#1E2D4A]">
+                      <tr>
+                        <th className="px-4 py-2.5">Nombre</th>
+                        <th className="px-4 py-2.5">Usuario</th>
+                        <th className="px-4 py-2.5 text-center">Perfil</th>
+                        <th className="px-4 py-2.5">Contraseña</th>
+                        <th className="px-4 py-2.5 text-center">Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1E2D4A]">
+                      {accesos.map((acc) => {
+                        const isRevealed = !!revealedIds[acc.id];
+                        return (
                           <tr key={acc.id} className="hover:bg-[#1E2D4A]/30">
-                            <td className="px-4 py-3 font-semibold text-slate-100">
-                              {acc.nombre}
-                            </td>
-                            <td className="px-4 py-3 font-mono text-slate-400 font-bold lowercase">
-                              {acc.usuario}
-                            </td>
+                            <td className="px-4 py-3 font-bold text-white">{acc.nombre}</td>
+                            <td className="px-4 py-3 text-slate-400">{acc.usuario}</td>
                             <td className="px-4 py-3 text-center">
-                              <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold font-mono uppercase border ${
-                                acc.rol === 'admin' 
-                                  ? 'bg-blue-950/60 text-blue-300 border-blue-800/60' 
-                                  : 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
-                              }`}>
-                                {acc.rol === 'admin' ? 'Admin' : 'Asistente'}
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded text-xs font-bold border ${
+                                  acc.rol === 'admin'
+                                    ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
+                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                }`}
+                              >
+                                {acc.rol === 'admin' ? 'Administrador' : 'Asistente'}
                               </span>
                             </td>
-                            <td className="px-4 py-2 font-mono">
-                              <input
-                                type="text"
-                                value={acc.clave}
-                                onChange={(e) => handlePasswordChange(acc.id, e.target.value)}
-                                className="w-full max-w-[130px] px-2 py-1 text-xs bg-[#111A2E] border border-[#1E2D4A] focus:border-amber-500 rounded font-mono font-bold text-slate-100 focus:outline-none transition-colors"
-                                placeholder="Definir clave"
-                                required
-                              />
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-1 max-w-[170px]">
+                                <input
+                                  type={isRevealed ? 'text' : 'password'}
+                                  value={acc.clave}
+                                  onChange={(e) => handlePasswordChange(acc.id, e.target.value)}
+                                  className="w-full px-2 py-1 text-xs bg-[#111A2E] border border-[#2A3B5C] focus:border-sky-400 rounded text-white focus:outline-none"
+                                  required
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedIds((p) => ({ ...p, [acc.id]: !p[acc.id] }))
+                                  }
+                                  className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                                  aria-label={isRevealed ? 'Ocultar clave' : 'Mostrar clave'}
+                                >
+                                  {isRevealed ? (
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
                             </td>
                             <td className="px-4 py-3 text-center">
                               {acc.usuario === 'oscar' ? (
-                                <span className="text-[9px] uppercase font-mono font-bold text-slate-400 bg-[#111A2E] px-2 py-0.5 rounded border border-[#1E2D4A]">
+                                <span className="text-xs text-slate-400 bg-[#111A2E] px-2 py-0.5 rounded border border-[#1E2D4A]">
                                   Principal
                                 </span>
                               ) : (
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteAcceso(acc.id)}
-                                  className="p-1 hover:bg-red-950/50 text-slate-400 hover:text-red-400 rounded transition-colors cursor-pointer"
-                                  title="Revocar acceso"
+                                  className="p-1.5 hover:bg-rose-950/50 text-slate-400 hover:text-rose-300 rounded cursor-pointer"
+                                  title="Eliminar usuario"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
                               )}
                             </td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
+              </div>
+            </div>
+          </div>
+        </section>
 
+        {/* SECCIÓN 4: Permisos del perfil Asistente */}
+        <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
+          <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A]">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-sky-400" />
+              4. Permisos operativos del perfil Asistente
+            </h3>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="p-3.5 bg-[#0B1120] border border-sky-500/30 rounded-xl text-xs text-slate-300 flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+              <span>
+                Los módulos <strong>Recursos Humanos</strong>, <strong>Planilla</strong> y{' '}
+                <strong>Configuración</strong> permanecen permanentemente ocultos y bloqueados para el perfil Asistente. Desde aquí puede definir las acciones operativas permitidas en Registros y Calendario.
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                {
+                  key: 'puedeEditarRegistros' as const,
+                  title: 'Editar registros en módulo Registros',
+                  desc: 'Permite actualizar datos de contacto, inmueble y citas existentes.',
+                },
+                {
+                  key: 'puedeEliminarRegistros' as const,
+                  title: 'Eliminar registros de prospectos',
+                  desc: 'Habilita la eliminación de registros directamente por la asistente.',
+                },
+                {
+                  key: 'puedeReprogramarCalendario' as const,
+                  title: 'Reprogramar citas y llamadas en Calendario',
+                  desc: 'Permite arrastrar o cambiar fechas desde las vistas del calendario.',
+                },
+                {
+                  key: 'puedeQuitarDeCalendario' as const,
+                  title: 'Quitar compromisos del Calendario',
+                  desc: 'Permite retirar fechas agendadas conservando el prospecto en Registros.',
+                },
+                {
+                  key: 'puedeCambiarEstadoCierre' as const,
+                  title: 'Modificar estado de cierre comercial',
+                  desc: 'Permite cambiar el estado de cierre (incluyendo Cerrado/Liquidado).',
+                },
+              ].map((perm) => (
+                <label
+                  key={perm.key}
+                  className="flex items-start gap-3 p-3.5 bg-[#0B1120] border border-[#1E2D4A] rounded-xl cursor-pointer hover:border-[#2A3B5C]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={permisosAsistente[perm.key]}
+                    onChange={(e) =>
+                      setPermisosAsistente((prev) => ({
+                        ...prev,
+                        [perm.key]: e.target.checked,
+                      }))
+                    }
+                    className="mt-1 h-4 w-4 rounded border-[#2A3B5C] bg-[#111A2E] text-[#004CE6] cursor-pointer"
+                  />
+                  <div>
+                    <span className="text-xs sm:text-sm font-bold text-white block">
+                      {perm.title}
+                    </span>
+                    <span className="text-xs text-slate-400 block mt-0.5">{perm.desc}</span>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* SECCIÓN 5: Configuración general */}
+        <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
+          <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A]">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-sky-400" />
+              5. Configuración general
+            </h3>
+          </div>
+
+          <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                Nombre comercial para boletas y encabezados
+              </label>
+              <input
+                type="text"
+                value={nombreEmpresa}
+                onChange={(e) => setNombreEmpresa(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white focus:outline-none focus:border-sky-400"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                R.U.C. de referencia administrativa
+              </label>
+              <input
+                type="text"
+                value={rucEmpresa}
+                onChange={(e) => setRucEmpresa(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Botón Guardar */}
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            id="save_config_btn"
+            className="px-6 py-3 bg-[#004CE6] hover:bg-[#003EC2] text-white rounded-xl font-bold text-sm cursor-pointer transition-colors"
+          >
+            Guardar configuración
+          </button>
+        </div>
+      </form>
+
+      {/* Modal de confirmación antes de guardar cambios críticos */}
+      {confirmSaveOpen && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-4 bg-[#0B1120] border-b border-[#1E2D4A] flex justify-between items-center">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Settings className="w-4 h-4 text-sky-400" />
+                Confirmar cambios de configuración
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmSaveOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-sm text-slate-300">
+              <p>
+                Los cambios de RMV, bonos, usuarios y permisos se aplicarán de inmediato para las consultas y cálculos activos, conservando intactas las liquidaciones históricas ya cerradas.
+              </p>
+              <div className="bg-[#0B1120] p-3.5 rounded-xl border border-[#1E2D4A] text-xs space-y-1.5 tabular-nums">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">RMV vigente actual:</span>
+                  <span className="font-bold text-emerald-400">{formatPEN(currentEffectiveRmv)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Entradas en historial RMV:</span>
+                  <span className="font-bold text-white">{sortedHistory.length}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Bono venta / alquiler:</span>
+                  <span className="font-bold text-white">
+                    {formatPEN(bonoVenta)} / {formatPEN(bonoAlquiler)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Usuarios autorizados:</span>
+                  <span className="font-bold text-white">{accesos.length}</span>
+                </div>
               </div>
             </div>
 
+            <div className="p-4 bg-[#0B1120] border-t border-[#1E2D4A] flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmSaveOpen(false)}
+                className="px-4 py-2 text-xs font-bold text-slate-200 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveConfirmed}
+                className="px-4 py-2 text-xs font-bold text-white bg-[#004CE6] hover:bg-[#003EC2] rounded-lg cursor-pointer"
+              >
+                Confirmar y guardar
+              </button>
+            </div>
           </div>
-
-          <div className="flex gap-3 justify-end pt-3">
-            <button
-              type="submit"
-              className="px-6 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-md font-bold text-xs uppercase tracking-wider cursor-pointer shadow-sm transition-colors"
-              id="save_config_btn"
-            >
-              Guardar Configuración
-            </button>
-          </div>
-        </form>
-      </div>
-
-      {/* Strategy and compliance guidance */}
-      <div className="p-4 bg-[#111A2E] border border-[#1E2D4A] rounded-md flex gap-3 text-xs text-slate-300">
-        <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-        <div>
-          <p className="font-bold text-slate-100">Marco Legal Peruano y Directrices Corporativas:</p>
-          <p className="mt-1 text-slate-400">
-            Cualquier ajuste realizado en este panel de configuración impactará de manera general a los cálculos futuros de planilla y el agendamiento de nuevas citas. Los bonos de las citas ya registradas conservarán el valor asignado al momento de su registro a menos que se editen individualmente, asegurando coherencia histórica de las comisiones devengadas por la asistente.
-          </p>
         </div>
-      </div>
-
+      )}
     </div>
   );
 }
