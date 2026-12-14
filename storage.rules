@@ -1,0 +1,42 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidDocumentUpload() {
+      return request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('^(application/pdf|image/jpeg|image/png|image/webp)$');
+    }
+
+    function isAdmin() {
+      return isVerifiedSignedIn() && (
+        request.auth.token.email == 'osruce@gmail.com'
+      );
+    }
+
+    // Sustentos de cobro efectivo de operaciones comerciales (solo administrador)
+    match /comercial/cobros/{operacionId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidDocumentUpload();
+      allow delete: if false;
+    }
+
+    // Recibos por Honorarios de comisiones por cierre (administrador o asistente titular)
+    match /comercial/rxh/{operacionId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidDocumentUpload();
+      allow delete: if false;
+    }
+  }
+}

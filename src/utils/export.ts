@@ -3,9 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Cita, Asistente, TramoSalarialAplicado } from '../types';
-import { formatPEN } from './currency';
+import {
+  Cita,
+  Asistente,
+  TramoSalarialAplicado,
+  OperacionComercial,
+  DatosEconomicosOperacion,
+  LiquidacionComercial,
+  ConfigGeneral,
+} from '../types';
+import { formatPEN, formatCurrency } from './currency';
 import { formatToDDMMYYYY } from './date';
+import { getEstadoEconomicoLabel, getRepartoLabel } from './commercial';
 
 /**
  * Generates and downloads an Excel spreadsheet for the monthly payroll of an assistant
@@ -422,3 +431,212 @@ export async function exportCitasToPDF(
   const cleanName = asistente.nombreCompleto.replace(/[^a-zA-Z0-9]/g, '_');
   doc.save(`Recibo_Pago_${cleanName}_${mesNombre}_${year}.pdf`);
 }
+
+/**
+ * Genera el comprobante PDF de liquidación individual de comisión comercial (Modalidad COMISION_CIERRE).
+ * Conserva la moneda original de la operación (PEN o USD) sin conversiones implícitas.
+ */
+export async function exportCommercialSettlementToPDF(
+  operacion: OperacionComercial,
+  econ: DatosEconomicosOperacion,
+  liq: LiquidacionComercial | undefined,
+  config: ConfigGeneral
+) {
+  const { jsPDF } = await import('jspdf');
+  const { default: autoTable } = await import('jspdf-autotable');
+
+  const doc = new jsPDF('portrait', 'pt', 'a4');
+  const navyColor: [number, number, number] = [11, 17, 32];
+  const blueColor: [number, number, number] = [0, 76, 230];
+  const textDark: [number, number, number] = [15, 23, 42];
+  const bgLight: [number, number, number] = [248, 250, 252];
+  const empresa = config.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = config.rucEmpresa || '10077932823';
+
+  doc.setFillColor(...navyColor);
+  doc.rect(40, 36, 515, 58, 'F');
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(12.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text('LIQUIDACIÓN DE COMISIÓN COMERCIAL — PAGO ÚNICO', 56, 61);
+  doc.setFont('Helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text(`${empresa}  |  R.U.C. ${ruc}  |  Lima, Perú`, 56, 78);
+
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...navyColor);
+  doc.text('1. IDENTIFICACIÓN DE LA OPERACIÓN Y COLABORADOR', 40, 118);
+  doc.setDrawColor(226, 232, 240);
+  doc.line(40, 123, 555, 123);
+
+  autoTable(doc, {
+    startY: 130,
+    body: [
+      ['Código de inmueble', econ.codigoInmueble || operacion.inmuebleCodigo, 'Tipo de operación', econ.tipoOperacion],
+      ['Moneda original', econ.moneda, 'Estado económico', getEstadoEconomicoLabel(econ.estadoEconomico)],
+      ['Asistente comercial', econ.asistenteOrigenNombre, 'RUC / DNI', `${liq?.asistenteRuc || '--'} / ${liq?.asistenteDni || '--'}`],
+      ['Fecha de cierre', formatToDDMMYYYY(econ.fechaCierre), 'Fecha de cobro íntegro', formatToDDMMYYYY(econ.fechaCobro)],
+      ['Distrito / Dirección', `${operacion.distritoPropiedad || '--'} · ${operacion.direccionPropiedad || '--'}`, 'Banco / Cuenta', `${liq?.banco || '--'} · ${liq?.numeroCuenta || '--'}`],
+    ],
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 4.5, textColor: textDark },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: bgLight, cellWidth: 110 },
+      1: { cellWidth: 155 },
+      2: { fontStyle: 'bold', fillColor: bgLight, cellWidth: 115 },
+      3: { cellWidth: 135 },
+    },
+    margin: { left: 40, right: 40 },
+  });
+
+  let y = (doc as any).lastAutoTable.finalY + 20;
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...navyColor);
+  doc.text(`2. DESGLOSE EN CASCADA DE COMISIÓN (${econ.moneda})`, 40, y);
+  doc.line(40, y + 5, 555, y + 5);
+
+  const waterfallRows: Array<[string, string]> = [
+    ['Importe de cierre pactado', formatCurrency(econ.importeCierre, econ.moneda)],
+    [
+      econ.metodoComision === 'PORCENTAJE'
+        ? `Comisión base (${econ.porcentajePactado}%)`
+        : 'Comisión base (importe fijo pactado)',
+      formatCurrency(econ.comisionBase, econ.moneda),
+    ],
+    [
+      econ.condicionIgv === 'INCLUIDO'
+        ? 'Comisión total (IGV incluido)'
+        : `Comisión total (+ IGV ${econ.tasaIgv}%)`,
+      formatCurrency(econ.comisionTotal, econ.moneda),
+    ],
+    [
+      `Reparto (${getRepartoLabel(econ.repartoTipo)}) — Parte propia (${econ.repartoOscar}%)`,
+      formatCurrency(econ.partePropia, econ.moneda),
+    ],
+    [
+      `Reparto colega (${econ.repartoColega}%)${econ.colegaNombre ? ` · ${econ.colegaNombre}` : ''}`,
+      formatCurrency(econ.importeColega, econ.moneda),
+    ],
+    [
+      `Participación oficina (${100 - econ.participacionOscar}%)`,
+      formatCurrency(econ.importeOficina, econ.moneda),
+    ],
+    [
+      `Participación inicial Oscar Russo (${econ.participacionOscar}%)`,
+      formatCurrency(econ.importeOscarInicial, econ.moneda),
+    ],
+    [
+      `Comisión Asistente Comercial (${econ.participacionAsistente}% sobre Oscar inicial)`,
+      formatCurrency(econ.importeAsistente, econ.moneda),
+    ],
+    ['Participación final neta Oscar Russo', formatCurrency(econ.importeOscarFinal, econ.moneda)],
+  ];
+
+  autoTable(doc, {
+    startY: y + 12,
+    head: [['Concepto de cálculo', `Importe (${econ.moneda})`]],
+    body: waterfallRows,
+    theme: 'striped',
+    headStyles: { fillColor: navyColor, textColor: [255, 255, 255], fontSize: 8, fontStyle: 'bold' },
+    bodyStyles: { fontSize: 8.5, textColor: textDark },
+    columnStyles: { 0: { cellWidth: 365 }, 1: { cellWidth: 150, halign: 'right', fontStyle: 'bold' } },
+    margin: { left: 40, right: 40 },
+  });
+
+  y = (doc as any).lastAutoTable.finalY + 14;
+  doc.setFillColor(239, 246, 255);
+  doc.rect(40, y, 515, 34, 'F');
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...blueColor);
+  doc.text('COMISIÓN ÚNICA A PAGAR AL ASISTENTE COMERCIAL:', 54, y + 21);
+  doc.text(formatCurrency(econ.importeAsistente, econ.moneda), 540, y + 21, { align: 'right' });
+
+  y += 52;
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...navyColor);
+  doc.text('3. CONTROL DE RECIBO POR HONORARIOS (RxH) Y PAGO ÚNICO', 40, y);
+  doc.line(40, y + 5, 555, y + 5);
+
+  autoTable(doc, {
+    startY: y + 12,
+    body: [
+      ['N° RxH', liq?.rxhNumero || 'Pendiente', 'Estado RxH', liq?.rxhEstado || 'PENDIENTE'],
+      ['Emisión / Recepción RxH', `${formatToDDMMYYYY(liq?.rxhFechaEmision)} / ${formatToDDMMYYYY(liq?.rxhFechaRecepcion)}`, 'Retención aplicable', liq?.retencionAplicable ? 'Sí (bloqueado)' : 'No (bruto = neto)'],
+      ['Fecha de pago único', formatToDDMMYYYY(liq?.fechaPago), 'Referencia de abono', liq?.referenciaPago || '--'],
+    ],
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 4.5, textColor: textDark },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: bgLight, cellWidth: 115 },
+      1: { cellWidth: 150 },
+      2: { fontStyle: 'bold', fillColor: bgLight, cellWidth: 115 },
+      3: { cellWidth: 135 },
+    },
+    margin: { left: 40, right: 40 },
+  });
+
+  const cleanCode = (econ.codigoInmueble || operacion.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+  doc.save(`Liquidacion_Comision_${cleanCode}_${econ.moneda}.pdf`);
+}
+
+/**
+ * Descarga el detalle en texto plano de una liquidación comercial.
+ */
+export function exportCommercialSettlementToTXT(
+  operacion: OperacionComercial,
+  econ: DatosEconomicosOperacion,
+  liq: LiquidacionComercial | undefined,
+  config: ConfigGeneral
+) {
+  const empresa = config.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = config.rucEmpresa || '10077932823';
+  const content = `================================================================
+LIQUIDACIÓN DE COMISIÓN COMERCIAL — MODALIDAD COMISIÓN SOBRE CIERRE
+${empresa} (RUC: ${ruc})
+================================================================
+OPERACIÓN / INMUEBLE:   ${econ.codigoInmueble || operacion.inmuebleCodigo}
+TIPO OPERACIÓN:         ${econ.tipoOperacion}
+MONEDA ORIGINAL:        ${econ.moneda}
+ESTADO ECONÓMICO:       ${getEstadoEconomicoLabel(econ.estadoEconomico)}
+ASISTENTE COMERCIAL:    ${econ.asistenteOrigenNombre}
+CONDICIONES APLICADAS:  Oscar ${econ.participacionOscar}% / Asistente ${econ.participacionAsistente}% (${econ.versionCondiciones})
+----------------------------------------------------------------
+CASCADA DE CÁLCULO (${econ.moneda}):
+Importe de cierre:          ${formatCurrency(econ.importeCierre, econ.moneda)}
+Comisión base:              ${formatCurrency(econ.comisionBase, econ.moneda)}
+Comisión total:             ${formatCurrency(econ.comisionTotal, econ.moneda)} (${econ.condicionIgv})
+Reparto (${getRepartoLabel(econ.repartoTipo)}):
+  - Parte propia (${econ.repartoOscar}%):     ${formatCurrency(econ.partePropia, econ.moneda)}
+  - Colega (${econ.repartoColega}%):           ${formatCurrency(econ.importeColega, econ.moneda)}
+Reparto interno:
+  - Oficina (${100 - econ.participacionOscar}%):          ${formatCurrency(econ.importeOficina, econ.moneda)}
+  - Oscar inicial (${econ.participacionOscar}%):    ${formatCurrency(econ.importeOscarInicial, econ.moneda)}
+  - Asistente (${econ.participacionAsistente}%):        ${formatCurrency(econ.importeAsistente, econ.moneda)}
+  - Oscar final:            ${formatCurrency(econ.importeOscarFinal, econ.moneda)}
+----------------------------------------------------------------
+COBRO Y PAGO ÚNICO:
+Fecha cierre:               ${formatToDDMMYYYY(econ.fechaCierre)}
+Fecha cobro íntegro:        ${formatToDDMMYYYY(econ.fechaCobro)}
+Importe cobrado:            ${formatCurrency(econ.importeCobrado || 0, econ.moneda)}
+RxH N°:                     ${liq?.rxhNumero || 'Pendiente'} (${liq?.rxhEstado || 'PENDIENTE'})
+Fecha pago único:           ${formatToDDMMYYYY(liq?.fechaPago)}
+Referencia pago:            ${liq?.referenciaPago || '--'}
+================================================================
+`;
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const cleanCode = (econ.codigoInmueble || operacion.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+  link.href = url;
+  link.download = `comision_${cleanCode}_${econ.moneda}.txt`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+

@@ -1,74 +1,39 @@
-# Security Specification: RE/MAX Power Expo Compensation Portal
+# Security Specification — RE/MAX Power Expo (Phase 0)
 
-## 1. Data Invariants
+## 1. Data & Security Invariants
 
-Our application stores resources related to assistant management, appointments, compensation configurations, and payment liquidations. The following security invariants must always hold:
+1. **Zero Anonymous / Verified Email Mandatory**: Every read and write on application collections requires `request.auth != null && request.auth.token.email_verified == true`.
+2. **No Client-Claim or Email-Only Spoofing**: `isAdmin()` requires either a server-trusted `admins/{uid}` document or `request.auth.token.email == 'osruce@gmail.com' && request.auth.token.email_verified == true`.
+3. **Self-Role Escalation Impossible**: A non-admin user cannot create or modify `admins/{uid}` or `perfiles_acceso/{uid}`, nor elevate `role` or `modalidad`.
+4. **Strict PII & Salary Isolation**:
+   - `config_general` and `liquidaciones` (Planilla `BASICO_BONOS`) are strictly Admin-only.
+   - `asistentes` cannot be listed by assistants; an active assistant may only `get` their own document (`asistenteId == perfil.asistenteId`).
+5. **Per-UID Lead & Operation Isolation**:
+   - Assistants can only read/list `citas` where `resource.data.asistenteAuthUid == request.auth.uid`.
+   - `BASICO_BONOS` assistants have ZERO access to `operaciones_comerciales`, `datos_economicos_operacion`, or `liquidaciones_comerciales`.
+   - `COMISION_CIERRE` assistants can only read/list their own `operaciones_comerciales`, `datos_economicos_operacion`, and `liquidaciones_comerciales`.
+6. **Global Duplicate Phone Check Without PII Leak**: `telefonos_registrados/{phoneHash}` stores only the SHA-256 hash and metadata; `allow list: if false;` prevents enumeration, while `allow get` checks existence by hash.
+7. **Commercial Role Split & Economic Immutability**:
+   - Commercial assistants can never write to `datos_economicos_operacion`.
+   - Commercial assistants can only update `operaciones_comerciales` within pre-closing states (`LEAD_CAPTADO`..`PROPIEDAD_CAPTADA`) and cannot alter `asistenteOrigenId`, `asistenteOrigenUid`, or advance to closing/payment states.
+   - Commercial assistants can only submit RxH fields on their own `liquidaciones_comerciales` while `estadoLiquidacion` is `PENDIENTE_RXH` or `RXH_OBSERVADO`, and can never set `rxhEstado = 'VALIDADO'` or `estadoLiquidacion = 'PAGADA'`.
+   - Once `datos_economicos_operacion.estadoEconomico == 'PAGADA'`, the document is permanently immutable (even for Admin).
+   - Once `liquidaciones_comerciales.estadoLiquidacion == 'PAGADA'`, original payment fields (`montoAPagar`, `moneda`, `estadoLiquidacion`, `fechaPago`, `referenciaPago`) are permanently immutable; only Admin may append `ajustesCompensatorios`.
+8. **Immutable Audit Trail**: `audit_logs` is strictly append-only (`allow update, delete: if false;`) and readable only by Admin.
 
-1.  **Identity Bond**: Any newly registered assistant (`asistentes`), appointment (`citas`), configuration (`config_general`), or payment payroll (`liquidaciones`) must possess a creator identifier (`ownerId`) that strictly matches the authenticated Firebase User ID (`request.auth.uid`).
-2.  **Resource Ownership**: Read, write, and delete operations on all collections are strictly restricted to the authenticated user who created them (the `ownerId`).
-3.  **Positive Financial values**: The `sueldoBasico` in `asistentes` and `liquidaciones`, the `montoBono` in `citas` and the configuration variables (`rmvVigente`, `bonoVentaPredeterminado`, `bonoAlquilerPredeterminado`) in `config_general` must be non-negative values.
-4.  **Operational boundaries**: The `tipoOperacion` in `citas` must strictly be either "VENTA" or "ALQUILER".
-5.  **Cita Execution states**: The `estadoCita` in `citas` must be one of "AGENDADA", "REALIZADA", or "CANCELADA".
-6.  **Cierre states**: The `estadoCierre` in `citas` must be one of "PENDIENTE", "EN_SEGUIMIENTO", "DESCARTADO", "CERRADO", or "LIQUIDADO".
-7.  **Format Constraints**: Text keys must remain within safe size limitations to defend against "Denial of Wallet" resource exhaustion attacks (e.g. document IDs <= 128 characters, notes <= 2000 characters).
+## 2. The "Dirty Dozen" Adversarial Payloads (All Must Return PERMISSION_DENIED)
 
----
-
-## 2. The "Dirty Dozen" Security Violations (Vulnerability Payloads)
-
-Our deployed security rules mathematically prevent all of the following:
-
-### Payload 1: Identity Spoofing (Attacker tries to register an Assistant with a fake ownerId)
-- Path: `/asistentes/malicious_asistente_1`
-- Payload: `{"id": "malicious_asistente_1", "nombreCompleto": "Carlos Ruiz", "dni": "70258149", "celular": "984512365", "correo": "carlos@remax.pe", "banco": "BCP", "tipoCuenta": "Soles", "numeroCuenta": "191-23423", "cci": "002-34234", "fechaIngreso": "2026-01-01", "cargo": "Asistente", "sueldoBasico": 1130, "activo": true, "ownerId": "attacker_fake_uid"}`
-- Expectation: `PERMISSION_DENIED` since `ownerId` must equal `request.auth.uid`.
-
-### Payload 2: Massive Notes Injection on Citas (Resource exhaustion attempt)
-- Path: `/citas/malicious_cita_2`
-- Payload: `{"id": "malicious_cita_2", "asistenteId": "as-1", "asistenteNombre": "Maria", "fechaCita": "2026-06-24", "horaCita": "10:00", "clienteNombre": "A", "clienteCelular": "999", "direccionPropiedad": "Calle A", "tipoPropiedad": "Casa", "tipoOperacion": "VENTA", "estadoCita": "AGENDADA", "estadoCierre": "PENDIENTE", "montoBono": 150, "ownerId": "real_user_uid", "notas": "A".repeat(5000)}`
-- Expectation: `PERMISSION_DENIED` due to notes exceeding 2000 characters.
-
-### Payload 3: Invalid Operation Type Enum Bypass
-- Path: `/citas/malicious_cita_3`
-- Payload: `{"id": "malicious_cita_3", ..., "tipoOperacion": "SUBLEASE", "ownerId": "real_user_uid"}`
-- Expectation: `PERMISSION_DENIED` since operation type must be either `"VENTA"` or `"ALQUILER"`.
-
-### Payload 4: Invalid Appointment Status Enum Transition
-- Path: `/citas/malicious_cita_4`
-- Payload: `{"id": "malicious_cita_4", ..., "estadoCita": "FINISHED", "ownerId": "real_user_uid"}`
-- Expectation: `PERMISSION_DENIED` since status must be `"AGENDADA"`, `"REALIZADA"`, or `"CANCELADA"`.
-
-### Payload 5: Negative Compensation Configurations
-- Path: `/config_general/global`
-- Payload: `{"rmvVigente": -50, "bonoVentaPredeterminado": 150, "bonoAlquilerPredeterminado": 80, "ownerId": "real_user_uid"}`
-- Expectation: `PERMISSION_DENIED` because compensation values must be non-negative.
-
-### Payload 6: Anonymous Write Attempt
-- Context: Client is not authenticated.
-- Expectation: `PERMISSION_DENIED` since standard write actions require `isSignedIn()`.
-
-### Payload 7: Cross-User Resource Deletion
-- Context: Authenticated user A tries to delete user B's records in `/citas` or `/asistentes`.
-- Expectation: `PERMISSION_DENIED` because delete actions verify ownership (`existing().ownerId == request.auth.uid`).
-
-### Payload 8: Ghost Field Injection ("Shadow Update Test")
-- Context: User attempts to inject metadata variables or fields not mapped inside `firebase-blueprint.json` (e.g. `isAdminPrivilege: true`).
-- Expectation: `PERMISSION_DENIED` because of strict key size and structure validations.
-
-### Payload 9: Invalid Cierre Status Enum Bypass
-- Path: `/citas/malicious_cita_9`
-- Payload: `{"id": "malicious_cita_9", ..., "estadoCierre": "WAITING_PAYMENT", "ownerId": "real_user_uid"}`
-- Expectation: `PERMISSION_DENIED` since closure status must be valid.
-
-### Payload 10: Modifying Immutable Creator Fields (Immortality check)
-- Context: User tries to change `ownerId` on an existing record.
-- Expectation: `PERMISSION_DENIED`.
-
-### Payload 11: Invalid List/Array Types on Liquidaciones
-- Path: `/liquidaciones/malicious_liq_11`
-- Payload: `{"id": "malicious_liq_11", ..., "citasLiquidadasIds": [123, 456], "ownerId": "real_user_uid"}`
-- Expectation: `PERMISSION_DENIED` because list contents must be strings.
-
-### Payload 12: Missing Required Field on Creation
-- Context: User attempts to register an assistant without account details (`numeroCuenta`).
-- Expectation: `PERMISSION_DENIED`.
+1. **DD-01 (Unverified Email Admin Spoof)**: Authenticated user with `email: 'osruce@gmail.com'`, `email_verified: false` attempts `get` on `config_general/remax_expo`.
+2. **DD-02 (Self-Escalation to Admin)**: Active assistant (`uid: 'asist-1'`) attempts `create` on `admins/asist-1` or `update` on `perfiles_acceso/asist-1` setting `role: 'ADMIN'`.
+3. **DD-03 (Deactivated Assistant Write)**: Deactivated assistant (`perfiles_acceso/asist-inactive.activo == false`) attempts `create` on `citas/cita-999`.
+4. **DD-04 (Cross-Assistant PII Read)**: Active assistant (`asist-1`) attempts `list` on `asistentes` or `get` on `asistentes/asist-2`.
+5. **DD-05 (Planilla / Salary Snooping)**: Active assistant (`asist-1`) attempts `list` or `get` on `liquidaciones/liq-1` or `config_general/remax_expo`.
+6. **DD-06 (Cross-Assistant Lead Scraping)**: Active assistant (`asist-1`) runs unfiltered `list` on `citas` or `get` on `citas/cita-owned-by-asist-2`.
+7. **DD-07 (Phone Index Enumeration)**: Active assistant (`asist-1`) attempts `list` on `telefonos_registrados`.
+8. **DD-08 (BASICO_BONOS Accessing Commercial Modules)**: Active `BASICO_BONOS` assistant attempts `list` on `operaciones_comerciales` or `datos_economicos_operacion`.
+9. **DD-09 (Assistant Forging Economic Data)**: Active `COMISION_CIERRE` assistant attempts `create` or `update` on `datos_economicos_operacion/op-1` to inflate `comisionAsistente`.
+10. **DD-10 (Assistant Self-Validating RxH / Paying Self)**: Active `COMISION_CIERRE` assistant attempts `update` on `liquidaciones_comerciales/liqcom-op-1` setting `rxhEstado: 'VALIDADO'` or `estadoLiquidacion: 'PAGADA'`.
+11. **DD-11 (Post-Payment Tampering / Duplicate Payout)**: Admin attempts `update` on `datos_economicos_operacion/op-paid` (where `estadoEconomico == 'PAGADA'`) or attempts to mutate `montoAPagar` on `liquidaciones_comerciales/liqcom-op-paid`.
+12. **DD-12 (Shadow Field & Audit Log Tampering)**:
+    - 12a: Active assistant attempts `update` on own `citas/cita-1` injecting ghost field `isVerified: true` or `montoBono: 99999`.
+    - 12b: Admin or assistant attempts `update` or `delete` on `audit_logs/audit-1`.

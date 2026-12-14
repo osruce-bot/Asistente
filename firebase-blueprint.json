@@ -1,66 +1,62 @@
 {
   "entities": {
-    "asistente": {
-      "title": "Asistente",
-      "description": "Un asistente o colaborador de captación registrado con sus datos de recursos humanos y bancarios",
+    "admin_sentinel": {
+      "title": "AdminSentinel",
+      "description": "Documento marcador de rol administrador verificado por UID de Firebase Auth",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Identificador único de la asistente"
-        },
-        "nombreCompleto": {
-          "type": "string",
-          "description": "Nombre completo del asistente"
-        },
-        "dni": {
-          "type": "string",
-          "description": "Documento Nacional de Identidad del asistente"
-        },
-        "celular": {
-          "type": "string",
-          "description": "Número de teléfono celular"
-        },
-        "correo": {
-          "type": "string",
-          "description": "Correo electrónico de contacto"
-        },
-        "banco": {
-          "type": "string",
-          "description": "Nombre del banco para abono de haberes"
-        },
-        "tipoCuenta": {
-          "type": "string",
-          "description": "Tipo de cuenta (Ahorros Sueldo, Corriente, etc.)"
-        },
-        "numeroCuenta": {
-          "type": "string",
-          "description": "Número de cuenta bancaria de soles"
-        },
-        "cci": {
-          "type": "string",
-          "description": "Código de Cuenta Interbancaria en Perú"
-        },
-        "fechaIngreso": {
-          "type": "string",
-          "description": "Fecha de ingreso del colaborador (YYYY-MM-DD)"
-        },
-        "cargo": {
-          "type": "string",
-          "description": "Cargo asignado en RE/MAX Power Expo"
-        },
-        "sueldoBasico": {
-          "type": "number",
-          "description": "Remuneración Mínima Vital (RMV) asignada fijos"
-        },
-        "activo": {
-          "type": "boolean",
-          "description": "Indica si el colaborador se encuentra activo para asignación y pagos"
-        },
-        "ownerId": {
-          "type": "string",
-          "description": "UID de Firebase Auth del usuario que registró al asistente"
-        }
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "createdAt", "ownerId"]
+    },
+    "perfil_acceso": {
+      "title": "PerfilAcceso",
+      "description": "Perfil individual de acceso autenticado por Firebase Auth (Correo/Contraseña) con rol y modalidad",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 200 },
+        "usuarioAcceso": { "type": "string", "maxLength": 120 },
+        "nombre": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["ADMIN", "ASISTENTE"] },
+        "modalidad": { "type": "string", "enum": ["BASICO_BONOS", "COMISION_CIERRE"] },
+        "asistenteId": { "type": "string", "maxLength": 128 },
+        "activo": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "ownerId", "email", "nombre", "role", "activo", "createdAt", "updatedAt"]
+    },
+    "asistente": {
+      "title": "Asistente",
+      "description": "Colaborador registrado en RRHH bajo modalidad BASICO_BONOS o COMISION_CIERRE",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nombreCompleto": { "type": "string", "maxLength": 160 },
+        "dni": { "type": "string", "maxLength": 20 },
+        "ruc": { "type": "string", "maxLength": 20 },
+        "celular": { "type": "string", "maxLength": 30 },
+        "correo": { "type": "string", "maxLength": 200 },
+        "banco": { "type": "string", "maxLength": 80 },
+        "tipoCuenta": { "type": "string", "maxLength": 60 },
+        "numeroCuenta": { "type": "string", "maxLength": 60 },
+        "cci": { "type": "string", "maxLength": 60 },
+        "fechaIngreso": { "type": "string", "maxLength": 20 },
+        "cargo": { "type": "string", "maxLength": 120 },
+        "sueldoBasico": { "type": "number" },
+        "activo": { "type": "boolean" },
+        "llamadasMensuales": { "type": "object" },
+        "modalidad": { "type": "string", "enum": ["BASICO_BONOS", "COMISION_CIERRE"] },
+        "authUid": { "type": "string", "maxLength": 128 },
+        "usuarioAcceso": { "type": "string", "maxLength": 120 },
+        "condicionesComerciales": { "type": "object" },
+        "historialModalidad": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 64 }
       },
       "required": [
         "id",
@@ -81,76 +77,38 @@
     },
     "cita": {
       "title": "Cita",
-      "description": "Registro de una cita gestionada de captación de inmuebles con su estado de cierre y bonos",
+      "description": "Registro de prospección, seguimiento y cita de captación inmobiliaria",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Identificador único del registro de la cita"
-        },
-        "asistenteId": {
-          "type": "string",
-          "description": "ID de la asistente asignada que agendó la cita"
-        },
-        "asistenteNombre": {
-          "type": "string",
-          "description": "Nombre de la asistente al momento de la cita"
-        },
-        "fechaCita": {
-          "type": "string",
-          "description": "Fecha en que se llevó a cabo la cita (YYYY-MM-DD)"
-        },
-        "horaCita": {
-          "type": "string",
-          "description": "Hora de la cita (HH:MM)"
-        },
-        "clienteNombre": {
-          "type": "string",
-          "description": "Nombre completo del propietario/cliente"
-        },
-        "clienteCelular": {
-          "type": "string",
-          "description": "Número celular del cliente"
-        },
-        "direccionPropiedad": {
-          "type": "string",
-          "description": "Dirección completa del inmueble a captar"
-        },
-        "tipoPropiedad": {
-          "type": "string",
-          "description": "Tipo de inmueble (Departamento, Oficina, Local, Casa, etc.)"
-        },
-        "tipoOperacion": {
-          "type": "string",
-          "enum": ["VENTA", "ALQUILER"],
-          "description": "Operación del inmueble"
-        },
+        "id": { "type": "string", "maxLength": 128 },
+        "asistenteId": { "type": "string", "maxLength": 128 },
+        "asistenteNombre": { "type": "string", "maxLength": 160 },
+        "asistenteAuthUid": { "type": "string", "maxLength": 128 },
+        "modalidadOrigen": { "type": "string", "enum": ["BASICO_BONOS", "COMISION_CIERRE"] },
+        "fechaCita": { "type": "string", "maxLength": 20 },
+        "horaCita": { "type": "string", "maxLength": 20 },
+        "clienteNombre": { "type": "string", "maxLength": 160 },
+        "clienteCelular": { "type": "string", "maxLength": 30 },
+        "direccionPropiedad": { "type": "string", "maxLength": 300 },
+        "distritoPropiedad": { "type": "string", "maxLength": 100 },
+        "tipoPropiedad": { "type": "string", "maxLength": 80 },
+        "tipoOperacion": { "type": "string", "enum": ["VENTA", "ALQUILER"] },
         "estadoCita": {
           "type": "string",
-          "enum": ["AGENDADA", "REALIZADA", "CANCELADA"],
-          "description": "Estado de ejecución de la cita"
+          "enum": ["PROSPECTO", "AGENDADA", "REALIZADA", "CANCELADA", "REPROGRAMAR"]
         },
         "estadoCierre": {
           "type": "string",
-          "enum": ["PENDIENTE", "EN_SEGUIMIENTO", "DESCARTADO", "CERRADO", "LIQUIDADO"],
-          "description": "Estado del cierre comercial"
+          "enum": ["CAPTACION_EN_TRAMITE", "PENDIENTE", "EN_SEGUIMIENTO", "DESCARTADO", "CERRADO", "LIQUIDADO"]
         },
-        "fechaCierre": {
-          "type": "string",
-          "description": "Fecha del cierre de venta o alquiler (YYYY-MM-DD)"
-        },
-        "montoBono": {
-          "type": "number",
-          "description": "Monto de comisión/bonificación en Soles por la cita"
-        },
-        "notas": {
-          "type": "string",
-          "description": "Notas u observaciones operativas"
-        },
-        "ownerId": {
-          "type": "string",
-          "description": "UID de Firebase Auth del usuario creador"
-        }
+        "fechaCierre": { "type": "string", "maxLength": 20 },
+        "fechaLlamada": { "type": "string", "maxLength": 20 },
+        "horaLlamada": { "type": "string", "maxLength": 20 },
+        "fechaNuevaLlamada": { "type": "string", "maxLength": 20 },
+        "montoBono": { "type": "number" },
+        "notas": { "type": "string", "maxLength": 2000 },
+        "operacionComercialId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 }
       },
       "required": [
         "id",
@@ -169,161 +127,73 @@
         "ownerId"
       ]
     },
-    "config_general": {
-      "title": "ConfigGeneral",
-      "description": "Parámetros globales de compensación, sueldo mínimo y bonificaciones por defecto",
+    "telefono_registrado": {
+      "title": "TelefonoRegistrado",
+      "description": "Índice hash SHA-256 sin PII para detección global de teléfonos duplicados",
       "type": "object",
       "properties": {
-        "rmvVigente": {
-          "type": "number",
-          "description": "Remuneración Mínima Vital de Perú (S/ 1,130 fijos)"
-        },
-        "bonoVentaPredeterminado": {
-          "type": "number",
-          "description": "Comisión variable estándar por cierre de venta (S/ 150)"
-        },
-        "bonoAlquilerPredeterminado": {
-          "type": "number",
-          "description": "Comisión variable estándar por cierre de alquiler (S/ 80)"
-        },
-        "historialRmv": {
-          "type": "array",
-          "description": "Historial cronológico de variaciones de RMV y fechas de inicio de vigencia"
-        },
-        "permisosAsistente": {
-          "type": "object",
-          "description": "Permisos operativos configurables dentro de los módulos autorizados para el perfil asistente"
-        },
-        "nombreEmpresa": {
-          "type": "string",
-          "description": "Nombre comercial utilizado en encabezados y boletas"
-        },
-        "rucEmpresa": {
-          "type": "string",
-          "description": "RUC de referencia administrativa"
-        },
-        "ownerId": {
-          "type": "string",
-          "description": "UID de Firebase del usuario configurador"
-        }
+        "hash": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "asistenteOrigenUid": { "type": "string", "maxLength": 128 },
+        "asistenteOrigenId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
-      "required": [
-        "rmvVigente",
-        "bonoVentaPredeterminado",
-        "bonoAlquilerPredeterminado",
-        "ownerId"
-      ]
+      "required": ["hash", "ownerId", "asistenteOrigenUid", "asistenteOrigenId", "createdAt"]
+    },
+    "config_general": {
+      "title": "ConfigGeneral",
+      "description": "Parámetros globales exclusivos del administrador",
+      "type": "object",
+      "properties": {
+        "rmvVigente": { "type": "number" },
+        "bonoVentaPredeterminado": { "type": "number" },
+        "bonoAlquilerPredeterminado": { "type": "number" },
+        "historialRmv": { "type": "array" },
+        "permisosAsistente": { "type": "object" },
+        "permisosAsistenteComercial": { "type": "object" },
+        "historialCondicionesComerciales": { "type": "array" },
+        "nombreEmpresa": { "type": "string", "maxLength": 160 },
+        "rucEmpresa": { "type": "string", "maxLength": 20 },
+        "faseMigracion": { "type": "string", "enum": ["FASE_A", "FASE_B"] },
+        "claveAdmin": { "type": "string", "maxLength": 120 },
+        "claveAsistente": { "type": "string", "maxLength": 120 },
+        "accesosPermitidos": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["rmvVigente", "bonoVentaPredeterminado", "bonoAlquilerPredeterminado", "ownerId"]
+    },
+    "config_operativa": {
+      "title": "ConfigOperativa",
+      "description": "Proyección no sensible de marca y permisos operativos legible por asistentes activos",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "nombreEmpresa": { "type": "string", "maxLength": 160 },
+        "rucEmpresa": { "type": "string", "maxLength": 20 },
+        "permisosAsistente": { "type": "object" },
+        "permisosAsistenteComercial": { "type": "object" }
+      },
+      "required": ["ownerId", "nombreEmpresa", "permisosAsistente", "permisosAsistenteComercial"]
     },
     "liquidacion": {
       "title": "LiquidacionMensual",
-      "description": "Reporte histórico de planilla procesada, sueldo fijo pagado y bonificaciones",
+      "description": "Planilla mensual exclusiva de colaboradores BASICO_BONOS",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "ID del registro de liquidación (ej. liq-[asistenteId]-[mes])"
-        },
-        "asistenteId": {
-          "type": "string",
-          "description": "ID de la asistente liquidada"
-        },
-        "asistenteNombre": {
-          "type": "string",
-          "description": "Nombre completo de la asistente"
-        },
-        "mes": {
-          "type": "string",
-          "description": "Mes y año correspondiente (YYYY-MM)"
-        },
-        "sueldoBasico": {
-          "type": "number",
-          "description": "Sueldo fijo pagado (RMV)"
-        },
-        "totalBonos": {
-          "type": "number",
-          "description": "Monto total de bonificaciones de citas liquidadas"
-        },
-        "montoTotal": {
-          "type": "number",
-          "description": "Suma de sueldo fijo y comisiones variables transferidas"
-        },
-        "fechaPago": {
-          "type": "string",
-          "description": "Fecha del procesamiento y pago (YYYY-MM-DD)"
-        },
-        "estado": {
-          "type": "string",
-          "enum": ["PENDIENTE", "PAGADO"],
-          "description": "Estado de la liquidación"
-        },
-        "citasLiquidadasIds": {
-          "type": "array",
-          "description": "Lista de IDs de citas cuyas bonificaciones fueron pagadas en este lote"
-        },
-        "banco": {
-          "type": "string",
-          "description": "Nombre del banco receptor"
-        },
-        "numeroCuenta": {
-          "type": "string",
-          "description": "Número de cuenta receptora"
-        },
-        "cci": {
-          "type": "string",
-          "description": "Código de Cuenta Interbancaria receptor"
-        },
-        "reciboHonorariosEntregado": {
-          "type": "boolean",
-          "description": "Indica si se recibió el recibo por honorarios (RHe) emitido por la asistente por el monto pagado"
-        },
-        "sueldoQuincena1": {
-          "type": "number",
-          "description": "Sueldo proporcional calculado para la primera quincena"
-        },
-        "sueldoQuincena2": {
-          "type": "number",
-          "description": "Sueldo proporcional calculado para la segunda quincena"
-        },
-        "tramosAplicados": {
-          "type": "array",
-          "description": "Tramos de vigencia salarial aplicados en el mes comercial de 30 días"
-        },
-        "quincenaProgramada": {
-          "type": "number",
-          "description": "Importe programado para el pago de quincena"
-        },
-        "quincenaPagada": {
-          "type": "number",
-          "description": "Importe efectivamente pagado en quincena"
-        },
-        "quincenaEstado": {
-          "type": "string",
-          "description": "Estado del bloque de quincena: pendiente, parcial o pagado"
-        },
-        "finMesCalculado": {
-          "type": "number",
-          "description": "Importe calculado para el pago de fin de mes"
-        },
-        "finMesPagado": {
-          "type": "number",
-          "description": "Importe efectivamente pagado en fin de mes"
-        },
-        "finMesEstado": {
-          "type": "string",
-          "description": "Estado del bloque de fin de mes: pendiente, parcial o pagado"
-        },
-        "rxhQuincenaEstado": {
-          "type": "string",
-          "description": "Estado del RxH de quincena: pendiente o recibido"
-        },
-        "rxhFinMesEstado": {
-          "type": "string",
-          "description": "Estado del RxH de fin de mes: pendiente o recibido"
-        },
-        "ownerId": {
-          "type": "string",
-          "description": "UID de Firebase Auth del usuario que ejecutó la liquidación"
-        }
+        "id": { "type": "string", "maxLength": 128 },
+        "asistenteId": { "type": "string", "maxLength": 128 },
+        "asistenteNombre": { "type": "string", "maxLength": 160 },
+        "mes": { "type": "string", "maxLength": 20 },
+        "sueldoBasico": { "type": "number" },
+        "totalBonos": { "type": "number" },
+        "montoTotal": { "type": "number" },
+        "fechaPago": { "type": "string", "maxLength": 20 },
+        "estado": { "type": "string", "enum": ["PENDIENTE", "PAGADO"] },
+        "citasLiquidadasIds": { "type": "array" },
+        "banco": { "type": "string", "maxLength": 80 },
+        "numeroCuenta": { "type": "string", "maxLength": 60 },
+        "cci": { "type": "string", "maxLength": 60 },
+        "ownerId": { "type": "string", "maxLength": 64 }
       },
       "required": [
         "id",
@@ -341,24 +211,208 @@
         "cci",
         "ownerId"
       ]
+    },
+    "operacion_comercial": {
+      "title": "OperacionComercial",
+      "description": "Operación inmobiliaria de la modalidad COMISION_CIERRE con 15 estados e historial inmutable",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "citaId": { "type": "string", "maxLength": 128 },
+        "inmuebleCodigo": { "type": "string", "maxLength": 60 },
+        "asistenteOrigenId": { "type": "string", "maxLength": 128 },
+        "asistenteOrigenNombre": { "type": "string", "maxLength": 160 },
+        "asistenteOrigenUid": { "type": "string", "maxLength": 128 },
+        "modalidadOrigen": { "type": "string", "enum": ["BASICO_BONOS", "COMISION_CIERRE"] },
+        "tipoOperacion": { "type": "string", "enum": ["VENTA", "ALQUILER"] },
+        "distritoPropiedad": { "type": "string", "maxLength": 100 },
+        "direccionPropiedad": { "type": "string", "maxLength": 300 },
+        "tipoPropiedad": { "type": "string", "maxLength": 80 },
+        "clienteNombre": { "type": "string", "maxLength": 160 },
+        "clienteCelular": { "type": "string", "maxLength": 30 },
+        "estado": {
+          "type": "string",
+          "enum": [
+            "PROSPECTO", "CONTACTADO", "INTERESADO", "CITA_AGENDADA", "CITA_CONFIRMADA",
+            "CITA_REALIZADA", "CAPTADO", "PRODUCCION_AUDIOVISUAL", "PUBLICADO",
+            "GESTION_COMERCIAL", "NEGOCIACION", "CERRADO", "SUSPENDIDO", "CANCELADO", "NO_CAPTADO"
+          ]
+        },
+        "fechaCreacion": { "type": "string", "maxLength": 40 },
+        "fechaUltimaActualizacion": { "type": "string", "maxLength": 40 },
+        "historial": { "type": "array" }
+      },
+      "required": [
+        "id", "ownerId", "citaId", "inmuebleCodigo", "asistenteOrigenId",
+        "asistenteOrigenNombre", "asistenteOrigenUid", "modalidadOrigen",
+        "tipoOperacion", "distritoPropiedad", "direccionPropiedad",
+        "tipoPropiedad", "clienteNombre", "clienteCelular", "estado",
+        "fechaCreacion", "fechaUltimaActualizacion", "historial"
+      ]
+    },
+    "datos_economicos_operacion": {
+      "title": "DatosEconomicosOperacion",
+      "description": "Snapshot económico congelado en cascada de 5 etapas y control de cobro por operación comercial",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "operacionId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "asistenteOrigenId": { "type": "string", "maxLength": 128 },
+        "asistenteOrigenUid": { "type": "string", "maxLength": 128 },
+        "asistenteOrigenNombre": { "type": "string", "maxLength": 160 },
+        "codigoInmueble": { "type": "string", "maxLength": 60 },
+        "tipoOperacion": { "type": "string", "enum": ["VENTA", "ALQUILER"] },
+        "moneda": { "type": "string", "enum": ["PEN", "USD"] },
+        "precioPublicacion": { "type": "number" },
+        "importeCierre": { "type": "number" },
+        "metodoComision": { "type": "string", "enum": ["PORCENTAJE", "FIJA"] },
+        "porcentajePactado": { "type": "number" },
+        "importeFijo": { "type": "number" },
+        "condicionIgv": { "type": "string", "enum": ["INCLUIDO", "ADICIONAL"] },
+        "tasaIgv": { "type": "number" },
+        "repartoTipo": { "type": "string", "enum": ["INDIVIDUAL", "50_50", "60_40", "40_60"] },
+        "repartoOscar": { "type": "number" },
+        "repartoColega": { "type": "number" },
+        "colegaNombre": { "type": "string", "maxLength": 160 },
+        "colegaOficina": { "type": "string", "maxLength": 160 },
+        "participacionOscar": { "type": "number" },
+        "participacionAsistente": { "type": "number" },
+        "versionCondiciones": { "type": "string", "maxLength": 128 },
+        "comisionBase": { "type": "number" },
+        "comisionTotal": { "type": "number" },
+        "partePropia": { "type": "number" },
+        "importeColega": { "type": "number" },
+        "importeOficina": { "type": "number" },
+        "importeOscarInicial": { "type": "number" },
+        "importeAsistente": { "type": "number" },
+        "importeOscarFinal": { "type": "number" },
+        "congeladoAlCierre": { "type": "boolean" },
+        "estadoEconomico": {
+          "type": "string",
+          "enum": ["PENDIENTE_CIERRE", "CERRADA_PENDIENTE_COBRO", "COBRADA_INTEGRA", "RXH_PENDIENTE", "PENDIENTE_PAGO", "PAGADA"]
+        },
+        "fechaCierre": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id", "operacionId", "ownerId", "asistenteOrigenId", "asistenteOrigenUid",
+        "asistenteOrigenNombre", "codigoInmueble", "tipoOperacion", "moneda",
+        "importeCierre", "comisionBase", "comisionTotal", "partePropia",
+        "importeOficina", "importeOscarInicial", "importeAsistente",
+        "importeOscarFinal", "congeladoAlCierre", "estadoEconomico",
+        "fechaCierre", "updatedAt"
+      ]
+    },
+    "liquidacion_comercial": {
+      "title": "LiquidacionComercial",
+      "description": "Liquidación de pago único por operación cerrada con control de RxH y ajustes compensatorios",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "operacionId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "codigoInmueble": { "type": "string", "maxLength": 60 },
+        "asistenteId": { "type": "string", "maxLength": 128 },
+        "asistenteAuthUid": { "type": "string", "maxLength": 128 },
+        "asistenteNombre": { "type": "string", "maxLength": 160 },
+        "asistenteDni": { "type": "string", "maxLength": 20 },
+        "asistenteRuc": { "type": "string", "maxLength": 20 },
+        "asistenteActivoAlPagar": { "type": "boolean" },
+        "banco": { "type": "string", "maxLength": 80 },
+        "numeroCuenta": { "type": "string", "maxLength": 60 },
+        "cci": { "type": "string", "maxLength": 60 },
+        "tipoOperacion": { "type": "string", "enum": ["VENTA", "ALQUILER"] },
+        "moneda": { "type": "string", "enum": ["PEN", "USD"] },
+        "importeComisionBruto": { "type": "number" },
+        "importeComisionNeto": { "type": "number" },
+        "retencionAplicable": { "type": "boolean" },
+        "estadoEconomico": {
+          "type": "string",
+          "enum": ["PENDIENTE_CIERRE", "CERRADA_PENDIENTE_COBRO", "COBRADA_INTEGRA", "RXH_PENDIENTE", "PENDIENTE_PAGO", "PAGADA"]
+        },
+        "fechaCierre": { "type": "string", "maxLength": 20 },
+        "fechaCobro": { "type": "string", "maxLength": 20 },
+        "rxhNumero": { "type": "string", "maxLength": 60 },
+        "rxhFechaEmision": { "type": "string", "maxLength": 20 },
+        "rxhFechaRecepcion": { "type": "string", "maxLength": 20 },
+        "rxhEstado": { "type": "string", "enum": ["PENDIENTE", "CARGADO", "VALIDADO"] },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id", "operacionId", "ownerId", "codigoInmueble", "asistenteId",
+        "asistenteAuthUid", "asistenteNombre", "moneda", "importeComisionBruto",
+        "importeComisionNeto", "retencionAplicable", "estadoEconomico",
+        "fechaCierre", "fechaCobro", "rxhEstado", "createdAt", "updatedAt"
+      ]
+    },
+    "audit_log": {
+      "title": "AuditLog",
+      "description": "Registro inmutable (append-only) de auditoría operativa y económica",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "LIQUIDAR_CITAS", "ENTREGA_RHE", "PAGO_PLANILLA", "CONFIG_CAMBIO",
+            "OPERACION_COMERCIAL", "COBRO_COMERCIAL", "LIQUIDACION_COMERCIAL",
+            "MIGRACION_SEGURIDAD", "GESTION_COLABORADOR", "OTRO"
+          ]
+        },
+        "timestamp": { "type": "string", "maxLength": 40 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "usuario": { "type": "string", "maxLength": 200 },
+        "asistenteNombre": { "type": "string", "maxLength": 160 },
+        "mes": { "type": "string", "maxLength": 20 },
+        "monto": { "type": "number" },
+        "moneda": { "type": "string", "enum": ["PEN", "USD"] },
+        "ownerId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "action", "timestamp", "details", "usuario", "ownerId"]
+    },
+    "boveda_acceso": {
+      "title": "BovedaAcceso",
+      "description": "Registro cifrado con AES-256-GCM en cliente (PBKDF2) de credenciales de asistentes, exclusivo del administrador",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "asistenteId": { "type": "string", "maxLength": 128 },
+        "asistenteAuthUid": { "type": "string", "maxLength": 128 },
+        "usuarioAcceso": { "type": "string", "maxLength": 120 },
+        "salt": { "type": "string", "maxLength": 120 },
+        "iv": { "type": "string", "maxLength": 120 },
+        "ciphertext": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "asistenteId", "asistenteAuthUid", "usuarioAcceso", "salt", "iv", "ciphertext", "updatedAt"]
+    },
+    "test_connection": {
+      "title": "TestConnection",
+      "description": "Documento de comprobación de conectividad de solo lectura",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      }
     }
   },
   "firestore": {
-    "asistentes": {
-      "schema": "asistente",
-      "description": "Colección de colaboradores/asistentes de captación gestionados por el usuario"
-    },
-    "citas": {
-      "schema": "cita",
-      "description": "Colección de citas agendadas y gestionadas por las asistentes"
-    },
-    "config_general": {
-      "schema": "config_general",
-      "description": "Configuraciones generales de sueldo básico y montos predeterminados de comisión"
-    },
-    "liquidaciones": {
-      "schema": "liquidacion",
-      "description": "Historial de planillas liquidadas y registradas en el sistema"
-    }
+    "admins/{uid}": { "schema": "admin_sentinel", "description": "Registro de administradores autorizados por UID" },
+    "perfiles_acceso/{uid}": { "schema": "perfil_acceso", "description": "Perfiles individuales de Firebase Auth (rol, modalidad, estado activo)" },
+    "boveda_accesos/{asistenteId}": { "schema": "boveda_acceso", "description": "Bóveda cifrada en cliente de contraseñas de asistentes (exclusiva del administrador)" },
+    "config_general/{configId}": { "schema": "config_general", "description": "Configuración administrativa global (exclusiva del administrador)" },
+    "config_operativa/{configId}": { "schema": "config_operativa", "description": "Permisos operativos no sensibles legibles por asistentes activos" },
+    "asistentes/{asistenteId}": { "schema": "asistente", "description": "Fichas RRHH y bancarias de colaboradores (PII aislada)" },
+    "citas/{citaId}": { "schema": "cita", "description": "Registros de prospección y citas de captación" },
+    "telefonos_registrados/{phoneHash}": { "schema": "telefono_registrado", "description": "Índice hash SHA-256 sin PII para detección global de duplicados" },
+    "liquidaciones/{liquidacionId}": { "schema": "liquidacion", "description": "Planilla mensual exclusiva de modalidad BASICO_BONOS" },
+    "operaciones_comerciales/{operacionId}": { "schema": "operacion_comercial", "description": "Operaciones inmobiliarias de modalidad COMISION_CIERRE" },
+    "datos_economicos_operacion/{operacionId}": { "schema": "datos_economicos_operacion", "description": "Snapshot económico en cascada de 5 etapas y cobro efectivo" },
+    "liquidaciones_comerciales/{liquidacionId}": { "schema": "liquidacion_comercial", "description": "Liquidaciones de pago único por comisión de cierre y control RxH" },
+    "audit_logs/{logId}": { "schema": "audit_log", "description": "Bitácora inmutable de auditoría del sistema" },
+    "test/{docId}": { "schema": "test_connection", "description": "Documento de comprobación de conectividad" }
   }
 }

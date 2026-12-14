@@ -532,18 +532,20 @@ export default function CalendarView({
               )}
             </div>
 
-            <select
-              value={selectedAsistenteId}
-              onChange={(e) => setSelectedAsistenteId(e.target.value)}
-              className="py-2 px-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-xs text-slate-200 focus:outline-none focus:border-sky-400"
-            >
-              <option value="TODOS">Todos los colaboradores</option>
-              {asistentes.map((as) => (
-                <option key={as.id} value={as.id}>
-                  {as.nombreCompleto}
-                </option>
-              ))}
-            </select>
+            {userRole === 'admin' && (
+              <select
+                value={selectedAsistenteId}
+                onChange={(e) => setSelectedAsistenteId(e.target.value)}
+                className="py-2 px-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-xs text-slate-200 focus:outline-none focus:border-sky-400"
+              >
+                <option value="TODOS">Todos los colaboradores</option>
+                {asistentes.map((as) => (
+                  <option key={as.id} value={as.id}>
+                    {as.nombreCompleto}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               value={filterType}

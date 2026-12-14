@@ -18,6 +18,7 @@ import {
   ClipboardList,
   Coins,
   CalendarDays,
+  Briefcase,
 } from 'lucide-react';
 import {
   PieChart,
@@ -31,8 +32,24 @@ import {
   YAxis,
   CartesianGrid,
 } from 'recharts';
-import { Asistente, Cita, EstadoCita, EstadoCierre, ConfigGeneral } from '../types';
-import { formatPEN } from '../utils/currency';
+import {
+  Asistente,
+  Cita,
+  EstadoCita,
+  EstadoCierre,
+  ConfigGeneral,
+  ModalidadColaborador,
+  OperacionComercial,
+  DatosEconomicosOperacion,
+  EstadoOperacionComercial,
+  MonedaComercial,
+} from '../types';
+import { formatPEN, formatCurrency } from '../utils/currency';
+import {
+  formatMonedaTag,
+  getEffectiveModalidad,
+  groupCommercialTotalsByCurrency,
+} from '../utils/commercial';
 
 interface DashboardProps {
   asistentes: Asistente[];
@@ -40,6 +57,9 @@ interface DashboardProps {
   config: ConfigGeneral;
   onNavigateToTab: (tab: string) => void;
   userRole?: 'admin' | 'asistente' | null;
+  userModalidad?: ModalidadColaborador;
+  operaciones?: OperacionComercial[];
+  datosEconomicos?: DatosEconomicosOperacion[];
 }
 
 interface CustomTooltipProps {
@@ -89,25 +109,74 @@ export default function Dashboard({
   config,
   onNavigateToTab,
   userRole = 'admin',
+  userModalidad = 'BASICO_BONOS',
+  operaciones = [],
+  datosEconomicos = [],
 }: DashboardProps) {
   const isAdmin = userRole === 'admin';
+  const isCommercialAssistant = !isAdmin && userModalidad === 'COMISION_CIERRE';
+  const [dashboardView, setDashboardView] = useState<'PROSPECCION' | 'COMERCIAL'>(
+    isCommercialAssistant ? 'COMERCIAL' : 'PROSPECCION'
+  );
   const [filterMonth, setFilterMonth] = useState<string>('');
+  const [commercialFilterAsistente, setCommercialFilterAsistente] = useState<string>('TODOS');
+  const [commercialFilterTipo, setCommercialFilterTipo] = useState<string>('TODOS');
   const [hoveredSliceChart1, setHoveredSliceChart1] = useState<string | null>(null);
 
-  const totalRegistrosHistoricos = citas.length;
+  // En vista Prospección y Bonos (Admin), separar estrictamente registros BASICO_BONOS para no mezclar bonos con comisiones
+  const scopedCitasProspeccion = isAdmin
+    ? citas.filter((c) => c.modalidadOrigen !== 'COMISION_CIERRE')
+    : citas;
+  const scopedAsistentesProspeccion = isAdmin
+    ? asistentes.filter((a) => getEffectiveModalidad(a) === 'BASICO_BONOS')
+    : asistentes;
+
+  // Datos comerciales filtrados
+  const filteredOperaciones = operaciones.filter((op) => {
+    if (filterMonth) {
+      const refDate = op.fechaCierre || op.fechaCaptacion || op.fechaCreacion.slice(0, 10);
+      if (!refDate.startsWith(filterMonth)) return false;
+    }
+    if (isAdmin && commercialFilterAsistente !== 'TODOS' && op.asistenteOrigenId !== commercialFilterAsistente) {
+      return false;
+    }
+    if (commercialFilterTipo !== 'TODOS' && op.tipoOperacion !== commercialFilterTipo) {
+      return false;
+    }
+    return true;
+  });
+
+  const filteredOpIds = new Set(filteredOperaciones.map((o) => o.id));
+  const filteredEconomicos = datosEconomicos.filter((d) => {
+    if (filterMonth && !d.fechaCierre.startsWith(filterMonth)) return false;
+    if (isAdmin && commercialFilterAsistente !== 'TODOS' && d.asistenteOrigenId !== commercialFilterAsistente) {
+      return false;
+    }
+    if (commercialFilterTipo !== 'TODOS' && d.tipoOperacion !== commercialFilterTipo) {
+      return false;
+    }
+    return filteredOpIds.size === 0 || filteredOpIds.has(d.operacionId) || !filterMonth;
+  });
+
+  const commercialTotals = groupCommercialTotalsByCurrency(filteredEconomicos);
+  const commercialAsistentesList = asistentes.filter(
+    (a) => getEffectiveModalidad(a) === 'COMISION_CIERRE'
+  );
+
+  const totalRegistrosHistoricos = scopedCitasProspeccion.length;
 
   const filteredCitas = filterMonth
-    ? citas.filter(
+    ? scopedCitasProspeccion.filter(
         (c) =>
           c.estadoCita !== EstadoCita.PROSPECTO &&
           c.fechaCita &&
           c.fechaCita.startsWith(filterMonth)
       )
-    : citas.filter((c) => c.estadoCita !== EstadoCita.PROSPECTO);
+    : scopedCitasProspeccion.filter((c) => c.estadoCita !== EstadoCita.PROSPECTO);
 
   const llamadasFiltradas = filterMonth
-    ? citas.filter((c) => c.fechaLlamada?.startsWith(filterMonth))
-    : citas.filter((c) => !!c.fechaLlamada);
+    ? scopedCitasProspeccion.filter((c) => c.fechaLlamada?.startsWith(filterMonth))
+    : scopedCitasProspeccion.filter((c) => !!c.fechaLlamada);
 
   const totalLlamadas = llamadasFiltradas.length;
 
@@ -118,7 +187,7 @@ export default function Dashboard({
   const promedioDiarioLlamadasDiasActivos = (totalLlamadas / diasActivosLlamadas).toFixed(1);
 
   const registrosPeriodo = filterMonth
-    ? citas.filter(
+    ? scopedCitasProspeccion.filter(
         (c) =>
           (c.fechaLlamada && c.fechaLlamada.startsWith(filterMonth)) ||
           (c.fechaCita && c.fechaCita.startsWith(filterMonth))
@@ -145,7 +214,7 @@ export default function Dashboard({
     (c) =>
       c.estadoCierre === EstadoCierre.CERRADO || c.estadoCierre === EstadoCierre.LIQUIDADO
   ).length;
-  const rellamarPendientes = citas.filter(
+  const rellamarPendientes = scopedCitasProspeccion.filter(
     (c) => c.estadoCita === EstadoCita.REPROGRAMAR
   ).length;
 
@@ -168,11 +237,11 @@ export default function Dashboard({
     cierresConcretados > 0 ? (totalLlamadas / cierresConcretados).toFixed(1) : '0';
 
   const citasConMotivo = filterMonth
-    ? citas.filter((c) => {
+    ? scopedCitasProspeccion.filter((c) => {
         const dateStr = c.fechaCita || c.fechaLlamada || '';
         return dateStr.startsWith(filterMonth);
       })
-    : citas;
+    : scopedCitasProspeccion;
 
   const motivosList = [
     'Solo trato directo',
@@ -439,10 +508,68 @@ export default function Dashboard({
           </div>
         </div>
 
+        {/* Selector de modalidad en Dashboard (Admin y Asistente comercial) */}
+        {(isAdmin || isCommercialAssistant) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1E2D4A]">
+            <div className="flex items-center gap-1.5 bg-[#0B1120] p-1 rounded-xl border border-[#1E2D4A]">
+              <button
+                type="button"
+                onClick={() => setDashboardView('PROSPECCION')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  dashboardView === 'PROSPECCION'
+                    ? 'bg-[#004CE6] text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {isAdmin ? 'Prospección y Bonos (Básico + bonos)' : 'Mi prospección y citas'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDashboardView('COMERCIAL')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  dashboardView === 'COMERCIAL'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {isAdmin ? 'Vista Comercial (Comisión s/ cierre)' : 'Mis operaciones y comisiones'}
+              </button>
+            </div>
+
+            {dashboardView === 'COMERCIAL' && (
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && (
+                  <select
+                    value={commercialFilterAsistente}
+                    onChange={(e) => setCommercialFilterAsistente(e.target.value)}
+                    className="py-1.5 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                  >
+                    <option value="TODOS">Todos los asistentes comerciales</option>
+                    {commercialAsistentesList.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.nombreCompleto}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <select
+                  value={commercialFilterTipo}
+                  onChange={(e) => setCommercialFilterTipo(e.target.value)}
+                  className="py-1.5 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                >
+                  <option value="TODOS">Venta y Alquiler</option>
+                  <option value="VENTA">Solo Venta</option>
+                  <option value="ALQUILER">Solo Alquiler</option>
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Accesos rápidos autorizados */}
         <div className="pt-2 border-t border-[#1E2D4A]">
           <p className="text-xs font-bold text-slate-400 mb-3">Accesos rápidos</p>
-          <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3`}>
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-5' : isCommercialAssistant ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3`}>
             <button
               type="button"
               onClick={() => onNavigateToTab('registrar')}
@@ -467,34 +594,216 @@ export default function Dashboard({
               <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => onNavigateToTab('citas')}
-              className="flex items-center justify-between px-4 py-3 bg-[#0B1120] hover:bg-[#16223B] text-slate-100 border border-[#2A3B5C] rounded-xl text-sm font-bold transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5">
-                <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
-                Consultar registros
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-
-            {isAdmin && (
+            {isCommercialAssistant ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab('operaciones')}
+                  className="flex items-center justify-between px-4 py-3 bg-[#0B1120] hover:bg-[#16223B] text-slate-100 border border-[#2A3B5C] rounded-xl text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
+                    Operaciones
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab('comisiones')}
+                  className="flex items-center justify-between px-4 py-3 bg-[#0B1120] hover:bg-[#16223B] text-slate-100 border border-[#2A3B5C] rounded-xl text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+                    Mis comisiones
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                onClick={() => onNavigateToTab('liquidacion')}
+                onClick={() => onNavigateToTab('citas')}
                 className="flex items-center justify-between px-4 py-3 bg-[#0B1120] hover:bg-[#16223B] text-slate-100 border border-[#2A3B5C] rounded-xl text-sm font-bold transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
-                  <Coins className="w-4 h-4 text-amber-400 shrink-0" />
-                  Consultar planilla
+                  <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
+                  Consultar registros
                 </span>
                 <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
             )}
+
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab('operaciones')}
+                  className="flex items-center justify-between px-4 py-3 bg-[#0B1120] hover:bg-[#16223B] text-slate-100 border border-[#2A3B5C] rounded-xl text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
+                    Operaciones
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab('liquidacion')}
+                  className="flex items-center justify-between px-4 py-3 bg-[#0B1120] hover:bg-[#16223B] text-slate-100 border border-[#2A3B5C] rounded-xl text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+                    Consultar planilla
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
+
+      {/* VISTA COMERCIAL INDEPENDIENTE (PEN y USD separados, sin mezclar bonos ni planilla) */}
+      {dashboardView === 'COMERCIAL' && (isAdmin || isCommercialAssistant) ? (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('operaciones')}
+              className="text-left bg-[#111A2E] p-4 rounded-2xl border border-[#1E2D4A] hover:border-sky-500/40 cursor-pointer"
+            >
+              <span className="text-xs font-bold text-slate-400 block">Operaciones comerciales</span>
+              <span className="text-3xl font-bold text-white block mt-2">
+                {filteredOperaciones.length}
+              </span>
+              <span className="text-xs text-sky-400 block mt-1">
+                {
+                  filteredOperaciones.filter(
+                    (o) =>
+                      o.estado === EstadoOperacionComercial.CAPTADO ||
+                      o.estado === EstadoOperacionComercial.PUBLICADO ||
+                      o.estado === EstadoOperacionComercial.GESTION_COMERCIAL ||
+                      o.estado === EstadoOperacionComercial.NEGOCIACION
+                  ).length
+                }{' '}
+                en gestión activa
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('operaciones')}
+              className="text-left bg-[#111A2E] p-4 rounded-2xl border border-emerald-500/30 hover:border-emerald-400 cursor-pointer"
+            >
+              <span className="text-xs font-bold text-emerald-300 block">Cierres comerciales</span>
+              <span className="text-3xl font-bold text-emerald-400 block mt-2">
+                {
+                  filteredOperaciones.filter(
+                    (o) => o.estado === EstadoOperacionComercial.CERRADO
+                  ).length
+                }
+              </span>
+              <span className="text-xs text-slate-400 block mt-1">
+                {filteredEconomicos.length} con cálculo congelado
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('comisiones')}
+              className="text-left bg-[#111A2E] p-4 rounded-2xl border border-[#1E2D4A] hover:border-amber-500/40 cursor-pointer"
+            >
+              <span className="text-xs font-bold text-slate-400 block">Por cobrar / RxH</span>
+              <span className="text-2xl font-bold text-amber-300 block mt-2">
+                {
+                  filteredEconomicos.filter((d) => d.estadoEconomico !== 'PAGADA').length
+                }
+              </span>
+              <span className="text-xs text-slate-400 block mt-1">
+                Operaciones en trámite de liquidación
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('comisiones')}
+              className="text-left bg-[#111A2E] p-4 rounded-2xl border border-[#1E2D4A] hover:border-emerald-500/40 cursor-pointer"
+            >
+              <span className="text-xs font-bold text-slate-400 block">Comisiones pagadas</span>
+              <span className="text-2xl font-bold text-emerald-400 block mt-2">
+                {
+                  filteredEconomicos.filter((d) => d.estadoEconomico === 'PAGADA').length
+                }
+              </span>
+              <span className="text-xs text-slate-400 block mt-1">
+                Liquidadas en pago único
+              </span>
+            </button>
+          </div>
+
+          {/* Totales comerciales estrictamente separados por moneda */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 tabular-nums">
+            {(['USD', 'PEN'] as MonedaComercial[]).map((moneda) => {
+              const bucket = moneda === 'USD' ? commercialTotals.USD : commercialTotals.PEN;
+              return (
+                <div
+                  key={moneda}
+                  className="bg-[#111A2E] border border-[#1E2D4A] rounded-2xl p-5 space-y-3"
+                >
+                  <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2.5">
+                    <h3 className="text-sm font-bold text-white">
+                      Consolidado Comercial en {formatMonedaTag(moneda)}
+                    </h3>
+                    <span className="text-xs text-slate-400">
+                      {bucket.operaciones} cierres
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    {isAdmin && (
+                      <>
+                        <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-3">
+                          <span className="text-slate-400 block">Comisión total</span>
+                          <strong className="text-white text-sm block mt-0.5">
+                            {formatCurrency(bucket.comisionTotal, moneda)}
+                          </strong>
+                        </div>
+                        <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-3">
+                          <span className="text-slate-400 block">Oficina RE/MAX</span>
+                          <strong className="text-slate-200 text-sm block mt-0.5">
+                            {formatCurrency(bucket.oficina, moneda)}
+                          </strong>
+                        </div>
+                        <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-3">
+                          <span className="text-slate-400 block">Neto final Oscar</span>
+                          <strong className="text-sky-300 text-sm block mt-0.5">
+                            {formatCurrency(bucket.oscarFinal, moneda)}
+                          </strong>
+                        </div>
+                      </>
+                    )}
+                    <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-3">
+                      <span className="text-slate-400 block">Comisión asistente pendiente</span>
+                      <strong className="text-amber-300 text-sm block mt-0.5">
+                        {formatCurrency(
+                          bucket.asistentePorCobrar + bucket.asistentePendientePago,
+                          moneda
+                        )}
+                      </strong>
+                    </div>
+                    <div className="bg-emerald-950/25 border border-emerald-500/35 rounded-xl p-3">
+                      <span className="text-emerald-300 block">Comisión asistente pagada</span>
+                      <strong className="text-emerald-400 text-sm block mt-0.5">
+                        {formatCurrency(bucket.asistentePagada, moneda)}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Tarjetas de indicadores */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" id="kpi_grid">
@@ -900,114 +1209,118 @@ export default function Dashboard({
             </div>
           </div>
 
-          {/* Desempeño del equipo */}
-          <div className="bg-[#111A2E] p-5 rounded-2xl border border-[#1E2D4A] space-y-3">
-            <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Users className="w-4 h-4 text-sky-400" />
-                  Desempeño del equipo
-                </h3>
-                <p className="text-xs text-slate-400">Resumen operativo de captación</p>
+          {/* Desempeño del equipo (exclusivo Administrador · Sección 7.7) */}
+          {isAdmin && (
+            <div className="bg-[#111A2E] p-5 rounded-2xl border border-[#1E2D4A] space-y-3">
+              <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Users className="w-4 h-4 text-sky-400" />
+                    Desempeño del equipo (Básico + bonos)
+                  </h3>
+                  <p className="text-xs text-slate-400">Resumen operativo de captación</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab('asistentes')}
+                  className="text-xs font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
+                >
+                  Ver RRHH →
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigateToTab(isAdmin ? 'asistentes' : 'citas')}
-                className="text-xs font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
-              >
-                {isAdmin ? 'Ver RRHH →' : 'Ver registros →'}
-              </button>
-            </div>
 
-            <div className="overflow-x-auto rounded-xl border border-[#1E2D4A]">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-[#0B1120] border-b border-[#1E2D4A] text-xs font-bold text-slate-400">
-                    <th className="py-2.5 px-3">Colaborador</th>
-                    <th className="py-2.5 px-2 text-center">Llam.</th>
-                    <th className="py-2.5 px-2 text-center">Citas</th>
-                    <th className="py-2.5 px-2 text-center">Cierres</th>
-                    <th className="py-2.5 px-3 text-right">Efect.</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#1E2D4A] text-xs text-slate-200 tabular-nums">
-                  {asistentes.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-4 px-3 text-center text-slate-400">
-                        No hay colaboradores registrados.
-                      </td>
+              <div className="overflow-x-auto rounded-xl border border-[#1E2D4A]">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-[#0B1120] border-b border-[#1E2D4A] text-xs font-bold text-slate-400">
+                      <th className="py-2.5 px-3">Colaborador</th>
+                      <th className="py-2.5 px-2 text-center">Llam.</th>
+                      <th className="py-2.5 px-2 text-center">Citas</th>
+                      <th className="py-2.5 px-2 text-center">Cierres</th>
+                      <th className="py-2.5 px-3 text-right">Efect.</th>
                     </tr>
-                  ) : (
-                    asistentes.map((as) => {
-                      const llamadasDelMes = filterMonth
-                        ? citas.filter(
-                            (c) =>
-                              c.asistenteId === as.id &&
-                              c.fechaLlamada?.startsWith(filterMonth)
-                          ).length
-                        : citas.filter(
-                            (c) => c.asistenteId === as.id && !!c.fechaLlamada
-                          ).length;
+                  </thead>
+                  <tbody className="divide-y divide-[#1E2D4A] text-xs text-slate-200 tabular-nums">
+                    {scopedAsistentesProspeccion.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-4 px-3 text-center text-slate-400">
+                          No hay colaboradores registrados.
+                        </td>
+                      </tr>
+                    ) : (
+                      scopedAsistentesProspeccion.map((as) => {
+                        const llamadasDelMes = filterMonth
+                          ? scopedCitasProspeccion.filter(
+                              (c) =>
+                                c.asistenteId === as.id &&
+                                c.fechaLlamada?.startsWith(filterMonth)
+                            ).length
+                          : scopedCitasProspeccion.filter(
+                              (c) => c.asistenteId === as.id && !!c.fechaLlamada
+                            ).length;
 
-                      const citasAsistente = citas.filter(
-                        (c) =>
-                          c.asistenteId === as.id &&
-                          c.estadoCita !== EstadoCita.PROSPECTO
-                      );
-                      const citasFiltradas = filterMonth
-                        ? citasAsistente.filter(
-                            (c) => c.fechaCita && c.fechaCita.startsWith(filterMonth)
-                          )
-                        : citasAsistente;
+                        const citasAsistente = scopedCitasProspeccion.filter(
+                          (c) =>
+                            c.asistenteId === as.id &&
+                            c.estadoCita !== EstadoCita.PROSPECTO
+                        );
+                        const citasFiltradas = filterMonth
+                          ? citasAsistente.filter(
+                              (c) => c.fechaCita && c.fechaCita.startsWith(filterMonth)
+                            )
+                          : citasAsistente;
 
-                      const citasEjecutadasAsistente = citasFiltradas.filter(
-                        (c) =>
-                          c.estadoCita === EstadoCita.REALIZADA ||
-                          c.estadoCierre === EstadoCierre.CERRADO ||
-                          c.estadoCierre === EstadoCierre.LIQUIDADO
-                      ).length;
+                        const citasEjecutadasAsistente = citasFiltradas.filter(
+                          (c) =>
+                            c.estadoCita === EstadoCita.REALIZADA ||
+                            c.estadoCierre === EstadoCierre.CERRADO ||
+                            c.estadoCierre === EstadoCierre.LIQUIDADO
+                        ).length;
 
-                      const cierresFiltrados = citasFiltradas.filter(
-                        (c) =>
-                          c.estadoCierre === EstadoCierre.CERRADO ||
-                          c.estadoCierre === EstadoCierre.LIQUIDADO
-                      );
+                        const cierresFiltrados = citasFiltradas.filter(
+                          (c) =>
+                            c.estadoCierre === EstadoCierre.CERRADO ||
+                            c.estadoCierre === EstadoCierre.LIQUIDADO
+                        );
 
-                      const ratio =
-                        llamadasDelMes > 0
-                          ? ((citasEjecutadasAsistente / llamadasDelMes) * 100).toFixed(1)
-                          : '0.0';
+                        const ratio =
+                          llamadasDelMes > 0
+                            ? ((citasEjecutadasAsistente / llamadasDelMes) * 100).toFixed(1)
+                            : '0.0';
 
-                      return (
-                        <tr key={as.id} className="hover:bg-[#16223B] transition-colors">
-                          <td className="py-2.5 px-3">
-                            <span className="font-bold text-white block truncate max-w-[125px]">
-                              {as.nombreCompleto}
-                            </span>
-                            <span className="text-xs text-slate-400">{as.cargo}</span>
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-bold text-white">
-                            {llamadasDelMes}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-bold text-emerald-400">
-                            {citasEjecutadasAsistente}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-bold text-amber-400">
-                            {cierresFiltrados.length}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-sky-400">
-                            {ratio}%
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                        return (
+                          <tr key={as.id} className="hover:bg-[#16223B] transition-colors">
+                            <td className="py-2.5 px-3">
+                              <span className="font-bold text-white block truncate max-w-[125px]">
+                                {as.nombreCompleto}
+                              </span>
+                              <span className="text-xs text-slate-400">{as.cargo}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-bold text-white">
+                              {llamadasDelMes}
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-bold text-emerald-400">
+                              {citasEjecutadasAsistente}
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-bold text-amber-400">
+                              {cierresFiltrados.length}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold text-sky-400">
+                              {ratio}%
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

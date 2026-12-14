@@ -1,0 +1,242 @@
+# INSTRUCCIÓN DE ACTUALIZACIÓN: conservar la aplicación existente. La sección 7 es vinculante y prevalece sobre las secciones históricas únicamente en las excepciones expresamente indicadas.
+
+# PROMPT MAESTRO — ASISTENTE OSCAR RUSSO: RRHH, CITAS Y PLANILLA DINÁMICA (RE/MAX POWER EXPO)
+
+Actúa como un desarrollador senior full-stack especializado en React, TypeScript, Tailwind CSS, Firebase (Firestore y Auth) y sistemas administrativos de recursos humanos y gestión comercial inmobiliaria.
+
+Desarrolla la aplicación web **«Asistente Oscar Russo — RRHH y Citas de RE/MAX Power Expo»**, orientada a la gestión operativa de prospección inmobiliaria, agenda de citas, recursos humanos y planilla dinámica híbrida para el equipo de Oscar Russo (RE/MAX Power Expo, Lima, Perú · R.U.C. 10077932823).
+
+---
+
+## 1. CONTEXTO DEL NEGOCIO Y POLÍTICA DE COMPENSACIÓN
+
+- **Contexto operativo**: Coordinación comercial inmobiliaria en Lima, Perú (RE/MAX Power Expo).
+- **Tono de comunicación en toda la aplicación**: Profesional, serio, neutral, conciso y claro, en español natural de Perú (moneda Soles `S/`). Sin jerga técnica innecesaria ni exageraciones comerciales.
+- **Esquema salarial híbrido permanente**:
+  1. **Sueldo fijo mensual**: Remuneración Mínima Vital (RMV) vigente en Perú (por defecto `S/ 1,130.00`), con soporte para historial de variaciones y sueldos base personalizados por colaborador.
+  2. **Bonos por cierre (comisión variable)**: Generados exclusivamente cuando una cita de captación concreta cierre (`Cerrado` / `Liquidado`). Montos predeterminados configurables: `S/ 150.00` por cierre de Venta y `S/ 80.00` por cierre de Alquiler.
+- **Cero funciones de IA no solicitadas**: No incluir chatbots ni asistentes conversacionales dentro de la aplicación.
+
+---
+
+## 2. STACK TECNOLÓGICO Y PERSISTENCIA
+
+- **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS v4 + Lucide React (iconografía) + Recharts (gráficos estadísticos) + jsPDF / jspdf-autotable (boletas PDF) + SheetJS (`xlsx`).
+- **Persistencia en la nube y respaldo local**:
+  - Conexión a **Firebase Firestore** con espacio de trabajo (`ownerId: 'remax_expo'`) y colecciones: `asistentes`, `citas`, `config`, `liquidaciones` y `audit_logs`.
+  - Autenticación anónima automática de Firebase para habilitar lectura/escritura en Firestore con respaldo transparente en `localStorage` cuando no exista conexión, mostrando un indicador discreto de estado de nube con opción **Reintentar**.
+  - Las liquidaciones históricas cerradas (`cerradaHistorica` o registros previos en estado `PAGADO`) deben preservarse de manera inmutable sin recalcularse ni sobrescribirse.
+
+---
+
+## 3. IDENTIDAD VISUAL Y DISEÑO UX/UI
+
+- **Tipografía**: Familia **Play** de Google Fonts (`400` Regular y `700` Bold) aplicada globalmente. Uso de cifras tabulares (`.tabular-nums`) para montos, fechas, DNI, teléfonos y contadores.
+- **Paleta oscura corporativa RE/MAX Power Expo**:
+  - Fondo principal: `#080D1A`
+  - Superficie secundaria / cabeceras: `#0B1120`
+  - Tarjetas y paneles: `#111A2E`
+  - Controles elevados: `#16223B`
+  - Bordes sutiles: `#1E2D4A` / `#2A3B5C`
+  - Acento primario corporativo: `#004CE6` (hover `#003EC2`) y detalles informativos en `#38BDF8`
+  - Estados semánticos consistentes: verde (`emerald`), ámbar (`amber`), rojo (`rose`), azul (`sky` / `blue`) e índigo (`indigo`).
+- **Diseño adaptable**: Completamente responsivo para computadora, tablet y celular, evitando cortes de texto o desplazamientos horizontales innecesarios. Respetar `prefers-reduced-motion` y anillos de enfoque visibles.
+- **Idioma**: Documento HTML en español con bloqueo de traducción automática (`translate="no"`).
+
+---
+
+## 4. ACCESO, SEGURIDAD, PERFILES Y PERMISOS
+
+### 4.1. Pantalla de inicio de sesión (`LockScreen`)
+- Diseño limpio y directo centrado en el acceso con **usuario autorizado y contraseña** (sin bloque de inicio de sesión con Google en la pantalla de acceso).
+- Selector de perfil autorizado (cargado desde `config.accesosPermitidos`) indicando nombre y rol (`Administrador` o `Asistente`).
+- Campo de contraseña con botón para mostrar/ocultar (`Eye` / `EyeOff`), validación con mensajes claros en español y bloqueo automático de sesión al cerrar pestaña/navegador (`sessionStorage`).
+- Barra superior discreta indicando el estado de conexión/sincronización con la nube y botón de reintento si opera en modo local.
+
+### 4.2. Perfiles de acceso y bloqueo estricto
+- **Administrador**: Acceso total a los 7 módulos:
+  1. `Inicio`
+  2. `Recursos Humanos`
+  3. `Nuevo registro`
+  4. `Registros`
+  5. `Calendario`
+  6. `Planilla`
+  7. `Configuración`
+- **Asistente**: Acceso restringido exclusivamente a 4 módulos operativos:
+  1. `Inicio`
+  2. `Nuevo registro`
+  3. `Registros`
+  4. `Calendario`
+- Los módulos `Recursos Humanos`, `Planilla` y `Configuración` deben permanecer ocultos en la navegación y bloqueados tanto en el estado/rutas (incluso mediante acceso directo por URL/hash) como dentro de cada componente.
+- En el panel de `Inicio`, el perfil Asistente **no visualiza** RMV, montos salariales, datos bancarios, bonos monetarios ni accesos a Planilla/RRHH.
+- **Permisos operativos configurables para el perfil Asistente** (editables por el Administrador en Configuración):
+  - `puedeEditarRegistros` (predeterminado: sí)
+  - `puedeEliminarRegistros` (predeterminado: no)
+  - `puedeReprogramarCalendario` (predeterminado: sí)
+  - `puedeQuitarDeCalendario` (predeterminado: sí)
+  - `puedeCambiarEstadoCierre` (predeterminado: no)
+
+---
+
+## 5. MÓDULOS DE LA APLICACIÓN
+
+### 5.1. Inicio (Panel de control diario)
+- **Filtro de periodo**: Botón `Histórico completo` más selectores de Mes y Año.
+- **Accesos rápidos autorizados**:
+  - `Registrar prospecto`, `Ver agenda`, `Consultar registros` y (solo Administrador) `Consultar planilla`.
+- **Tarjetas KPI (5 tarjetas)**:
+  1. Base de prospectos (total histórico y registros en el periodo).
+  2. Llamadas realizadas (total y promedio diario en días activos).
+  3. Citas ejecutadas y en trámite (con cantidad de citas agendadas).
+  4. Captaciones cerradas (con porcentaje de efectividad).
+  5. Solo Administrador: **Bonos generados** (total y monto pendiente por liquidar). Para Asistente: **Seguimiento pendiente** (re-llamadas pendientes y captaciones en trámite).
+- **Visualizaciones y métricas**:
+  - Gráfico de área mensual: evolución de **Llamadas realizadas** vs **Citas ejecutadas** desde julio 2026 en adelante.
+  - Gráfico circular (dona): distribución de **Estado de prospección y citas** (Ejecutadas, Agendadas, Sin cita concretada, Reprogramadas/Canceladas) con tooltip detallado.
+  - **Distribución de objeciones**: barras horizontales ordenadas por frecuencia con conteo y porcentaje sobre las 8 objeciones estandarizadas.
+  - **Embudo de captación**: Prospección -> Citas agendadas -> Citas ejecutadas / en trámite -> Captaciones cerradas -> (solo Admin) Bonos generados, más ratios de efectividad y promedio de llamadas por cierre.
+  - **Tabla de desempeño del equipo**: Llamadas, Citas, Cierres y Efectividad (%) por colaborador.
+
+### 5.2. Recursos Humanos (Exclusivo Administrador)
+- Botón destacado **«Nuevo colaborador»** que enfoca y prepara el formulario.
+- **Formulario estructurado en 3 secciones**:
+  1. *Datos personales*: Nombre completo (capitalización automática), DNI (8 dígitos), celular y correo electrónico (opcional).
+  2. *Información laboral*: Cargo o rol, sueldo base mensual (referencia a RMV vigente con aviso de prorrateo automático), fecha de ingreso (`YYYY-MM-DD`) y conmutador de estado `Activo` / `Inactivo`.
+  3. *Información bancaria*: Banco (BCP, Interbank, BBVA, Scotiabank, Banco de la Nación, Otro), tipo de cuenta, número de cuenta (obligatorio) y CCI.
+- **Listado de colaboradores**:
+  - Buscador por nombre, DNI, cargo o banco + filtros `Todos`, `Activos`, `Inactivos`.
+  - Diferenciación visual clara entre activos e inactivos.
+  - **Enmascaramiento parcial** de número de cuenta y CCI en el listado general, con botón de ojo para que el administrador pueda revelar o consultar la ficha completa.
+  - Acciones: Ver detalle, Editar y Eliminar (con confirmación).
+
+### 5.3. Nuevo registro de prospectos
+- Formulario rápido organizado en **4 bloques numerados**, marcando cada campo con etiqueta `Obligatorio`, `Opcional` o `Automático`:
+  1. **Datos del contacto**: Colaborador asignado (solo colaboradores activos; si no hay ninguno activo, mostrar aviso explicativo claro), nombre del propietario/cliente, número de celular (con validación en tiempo real de **celular duplicado** que bloquea el registro para evitar registros repetidos).
+  2. **Información del inmueble**: Distrito (autocompletado con todos los distritos de Lima Metropolitana, Callao y provincias de Lima), tipo de propiedad (Departamento, Casa, Terreno, Local Comercial, Oficina, Otro), dirección/referencia y tipo de operación (`Venta` o `Alquiler`, ajustando automáticamente el bono predeterminado).
+  3. **Seguimiento y cita**: Fecha y hora de registro de llamada (automáticas y bloqueadas), fecha y hora de visita/cita, estado de cita (`Prospecto`, `Reprogramar`, `Agendada`, `Exitosa`, `Cancelada`), fecha de próxima llamada (obligatoria cuando el estado es `Reprogramar`) y motivo/objeción estandarizada (8 motivos: *Agente Inmobiliario*, *Malas experiencias*, *No contesta / Reagendar*, *No desea exclusividad*, *Solo trato directo*, *Tiene exclusiva (otra agencia)*, *Trabaja en abierto (multiagente)*, *Ya vendido / Alquilado*).
+  4. **Captación y bono**: Estado de cierre (`Pendiente`, `En seguimiento`, `Captación en trámite`, `Cerrado`, `Liquidado`, `Descartado`), fecha de cierre (al pasar a Cerrado) y monto de bono (calculado según tipo de operación). Respetar permiso `puedeCambiarEstadoCierre` en perfil Asistente.
+
+### 5.4. Registros (Listado de prospectos y citas)
+- Nombre oficial de la pestaña: **Registros**.
+- **Barra de búsqueda y filtros**: Buscador general (cliente, celular, dirección, distrito, motivo), filtro por colaborador, por estado de cita, por estado de cierre y botón **«Limpiar filtros»**.
+- **Resumen superior de bonos**: Diferencia claramente entre **Bonos estimados** (prospectos/citas aún no cerrados) y **Bonos generados** (`Cerrado` y `Liquidado`).
+- **Tabla de escritorio y tarjetas adaptadas a móvil**:
+  - Columnas: Llamada / Cita, Cliente / Contacto, Dirección / Distrito, Motivo, Estado Cita, Bono / Cierre y Acciones (`Ver`, `Editar`, `Eliminar` según permisos).
+  - **Regla estricta de alerta parpadeante (`animate-pulse`)**: Cuando un registro en estado `Reprogramar` tiene `fechaNuevaLlamada <= hoy`, **únicamente** deben palpitar:
+    1. La etiqueta `Re-Llamar: DD/MM/AAAA` en la columna **Llamada / Cita**.
+    2. La etiqueta `¡VOLVER A LLAMAR HOY!` en la columna **Cliente / Contacto**.
+    El resto de la fila y de los datos permanece completamente estático.
+  - **Visor detallado en modal** al pulsar `Ver` con acceso directo a llamada/WhatsApp y toda la información del inmueble y seguimiento.
+
+### 5.5. Calendario
+- Cuatro vistas operativas: **Día**, **Semana**, **Mes** y **Lista**.
+- Navegación intuitiva entre fechas (`Anterior`, `Hoy`, `Siguiente`) destacando visualmente el día actual.
+- Filtros por colaborador, tipo de evento (`Todos`, `Citas`, `Re-llamadas`) y buscador por cliente/dirección/distrito/teléfono.
+- Diferenciación visual clara entre **Citas agendadas** y **Llamadas de seguimiento (Re-llamadas)**.
+- Mensajes claros cuando no existen compromisos en el rango seleccionado y vista optimizada para celulares.
+- **Reprogramación y gestión**:
+  - Arrastrar y soltar (drag & drop) en escritorio entre días (sujeto a permiso `puedeReprogramarCalendario`).
+  - Modal de detalle del evento con reprogramación directa mediante selector de fecha y hora (ideal para móvil/tablet) y opción **Quitar del calendario** (sujeto a `puedeQuitarDeCalendario`), conservando el prospecto en `Registros`.
+
+### 5.6. Planilla dinámica (Exclusivo Administrador)
+Sistema integral de cálculo salarial, control de pagos independientes, recibos por honorarios (RxH) e historial permanente.
+
+#### A. Motor de cálculo salarial y prorrateo automático
+- **Base legal/comercial**: **Mes comercial fijo de 30 días** (`1ra quincena`: días 1 al 15; `2da quincena`: días 16 al 30).
+- **Redondeo**: Redondeo monetario a 2 decimales (`S/ 0.01`) aplicado **por cada tramo de vigencia**.
+- **Historial de RMV inmutable**: Utiliza las entradas de `historialRmv` ordenadas cronológicamente sin sobrescribir valores pasados.
+- **Prorrateo automático combinado**:
+  1. **Por variación de RMV en cualquier día del mes** (días 2 al 30, en 1ra quincena, 2da quincena o múltiples cambios en el mismo mes). Si una variación inicia un día 31, aplica desde el día 1 del mes siguiente bajo mes comercial de 30 días y muestra nota informativa.
+  2. **Por fecha de ingreso del colaborador (`fechaIngreso`)**:
+     - Mes anterior al ingreso -> `0` días (`S/ 0.00`).
+     - Ingreso en el mes consultado (día `D` entre 2 y 30) -> computa del día `D` al `30` (`Q1`: días `D..15` si `D <= 15`, o `0` si `D > 15`; `Q2`: días `max(16, D)..30`).
+     - Ingreso el día `31` -> `0` días comerciales en ese mes.
+     - Se aplica tanto a colaboradores con RMV estándar (componiéndose con cambios de RMV en el mismo mes) como a colaboradores con sueldo base personalizado.
+- **Preservación histórica**: Las liquidaciones históricas ya cerradas (`cerradaHistorica` / `PAGADO` legado) conservan sus montos originales intactos.
+
+#### B. Resumen del periodo y ficha por colaborador
+- **Selector de periodo (`YYYY-MM`) y filtro por colaborador**.
+- **8 tarjetas resumen del periodo**: Total remuneraciones, Total bonos, A pagar en quincena, A pagar a fin de mes, Total pagado acumulado, Saldo pendiente, Pagos pendientes (bloques) y RxH pendientes (recibos).
+- **Ficha por colaborador**:
+  - Insignias automáticas cuando aplica *Prorrateo por ingreso (`X d.`)*, *Variación de RMV en el mes*, *Sueldo base personalizado* o *Liquidación histórica cerrada*.
+  - Desglose de 8 indicadores: Sueldo base, Prop. 1ra quincena, Prop. 2da quincena, Bonos venta, Bonos alquiler, Total mensual, Total pagado y Saldo pendiente.
+  - **Tabla expandible de tramos aplicados** (abierta automáticamente cuando hay prorrateo por ingreso o variación de RMV): bloque, rango de días, cantidad de días, RMV aplicada, fecha de vigencia y subtotal por tramo, más notas explicativas.
+  - **Ajuste administrativo**: Campos para ajustar `Quincena programada` (por defecto igual a `sueldoQ1`, con botón rápido `Usar calculado` si difiere) y `Adelantos adicionales`, recalculando automáticamente el monto de Fin de mes.
+- **Dos bloques independientes de control de pago**:
+  - **Pago de quincena** y **Pago de fin de mes**, cada uno con: importe calculado, saldo pendiente del bloque, importe efectivamente pagado, fecha efectiva de pago y estado automático (`Pendiente`, `Parcial`, `Pagado`).
+  - Validaciones contra pagos duplicados o importes superiores al calculado.
+- **Dos bloques independientes de Recibos por Honorarios (RxH)**:
+  - **RxH Quincena** y **RxH Fin de mes**, cada uno con estado (`Pendiente` / `Recibido`), fecha de recepción y número de recibo (ej. `E001-...`), con alerta visual ámbar cuando existe pago registrado y el RxH sigue pendiente.
+- **Liquidación de bonos y exportaciones**:
+  - Flujo separado **«Liquidar bonos cerrados»** con modal de confirmación que cambia las citas `Cerrado` a `Liquidado` evitando duplicidades.
+  - **Vista previa de boleta**, descarga de **Boleta PDF** (con tabla de tramos proporcionales, desglose Q1/Q2, bonos, pagos, RxH, citas cerradas y firmas) y descarga de resumen **TXT**.
+
+#### C. Historial permanente de pagos y RxH
+- Tabla histórica consolidada con **6 filtros simultáneos** y botón de limpieza:
+  1. Colaborador
+  2. Mes
+  3. Año
+  4. Bloque (`Todos`, `Quincena`, `Fin de mes`)
+  5. Estado de pago (`Todos`, `Pendiente`, `Parcial`, `Pagado`)
+  6. Estado RxH (`Todos`, `Pendiente`, `Recibido`)
+- Cambio rápido de estado RxH, descarga de PDF histórico, edición en línea y eliminación con reversión de citas liquidadas a `Cerrado`.
+
+### 5.7. Configuración (Exclusivo Administrador)
+Organizada en **5 secciones** con botón `Restaurar valores de ley` (sin borrar el historial de RMV) y **modal de confirmación antes de guardar**:
+1. **Historial de remuneraciones (RMV) y fechas de vigencia**: Alta de nuevas variaciones (importe, fecha de inicio de vigencia, referencia legal) y tabla cronológica inmutable indicando `Vigente actual`, `Programado` o `Histórico`.
+2. **Bonos por venta y alquiler**: Importes predeterminados para nuevos registros.
+3. **Usuarios y perfiles de acceso**: Alta y baja de usuarios (`Administrador` o `Asistente`), protección contra eliminación del usuario principal (`oscar`) o del último administrador, contraseñas ocultas por defecto con botón para revelar/ocultar individualmente.
+4. **Permisos operativos del perfil Asistente**: Casillas de verificación para los 5 permisos operativos en Registros y Calendario, con aviso de que RRHH, Planilla y Configuración permanecen siempre bloqueados.
+5. **Configuración general**: Nombre comercial para encabezados/boletas y R.U.C. de referencia administrativa.
+
+---
+
+## 6. MODELO DE DATOS PRINCIPAL (TYPESCRIPT)
+
+- `Asistente`: `id`, `nombreCompleto`, `dni`, `celular`, `correo`, `banco`, `tipoCuenta`, `numeroCuenta`, `cci`, `fechaIngreso` (`YYYY-MM-DD`), `cargo`, `sueldoBasico`, `activo`, `llamadasMensuales`.
+- `Cita`: `id`, `asistenteId`, `asistenteNombre`, `fechaCita`, `horaCita`, `clienteNombre`, `clienteCelular`, `direccionPropiedad`, `distritoPropiedad`, `tipoPropiedad`, `tipoOperacion` (`VENTA | ALQUILER`), `estadoCita` (`PROSPECTO | AGENDADA | REALIZADA | CANCELADA | REPROGRAMAR`), `estadoCierre` (`CAPTACION_EN_TRAMITE | PENDIENTE | EN_SEGUIMIENTO | DESCARTADO | CERRADO | LIQUIDADO`), `fechaCierre`, `montoBono`, `notas`, `fechaLlamada`, `horaLlamada`, `fechaNuevaLlamada`.
+- `ConfigGeneral`: `rmvVigente`, `bonoVentaPredeterminado`, `bonoAlquilerPredeterminado`, `claveAdmin`, `claveAsistente`, `accesosPermitidos`, `historialRmv`, `permisosAsistente`, `nombreEmpresa`, `rucEmpresa`.
+- `LiquidacionMensual`: Campos base (`id`, `asistenteId`, `asistenteNombre`, `mes`, `sueldoBasico`, `totalBonos`, `montoTotal`, `fechaPago`, `estado`, `citasLiquidadasIds`, `banco`, `numeroCuenta`, `cci`) + extensiones de planilla dinámica (`cerradaHistorica`, `sueldoQuincena1`, `sueldoQuincena2`, `tramosAplicados`, `bonosVenta`, `bonosAlquiler`, `adelantosAdicionales`, `quincenaProgramada`, `quincenaPagada`, `quincenaEstado`, `quincenaFechaPago`, `finMesCalculado`, `finMesPagado`, `finMesEstado`, `finMesFechaPago`, `rxhQuincenaEstado`, `rxhQuincenaFecha`, `rxhQuincenaNumero`, `rxhFinMesEstado`, `rxhFinMesFecha`, `rxhFinMesNumero`).
+- `AuditLog`: `id`, `action` (`LIQUIDAR_CITAS | ENTREGA_RHE | PAGO_PLANILLA | CONFIG_CAMBIO | OTRO`), `timestamp`, `details`, `usuario`, `asistenteNombre`, `mes`, `monto`.
+---
+
+# 7. AMPLIACIÓN VINCULANTE — MODALIDADES INDEPENDIENTES Y OPERACIONES COMERCIALES
+
+## 7.1. Alcance y precedencia
+Este documento se aplica a la aplicación YA EXISTENTE; no reconstruirla desde cero. Las secciones 1–6 constituyen la especificación histórica que debe conservarse para la modalidad BASICO_BONOS, salvo las excepciones explícitas de seguridad, aislamiento y filtrado de esta sección 7, que prevalece ante cualquier contradicción. Inspeccionar primero el código real, reglas Firestore, autenticación, índices, datos y pruebas. No asumir que el prompt histórico coincide exactamente con la implementación. Crear respaldo verificable, rama de trabajo, entorno de prueba y plan de migración reversible; presentar el plan al administrador antes de ejecutar cambios en producción. No modificar el diseño, cálculos, prorrateos, estados, exportaciones ni liquidaciones de la modalidad histórica. Mantener React, TypeScript, Tailwind, Firebase y la identidad visual actual.
+
+## 7.2. Alta de colaboradores y modalidades
+En Recursos Humanos, añadir selector obligatorio de modalidad: BASICO_BONOS (Asistente de prospección) o COMISION_CIERRE (Asistente comercial). Los registros históricos sin modalidad se interpretan como BASICO_BONOS. Para esta modalidad mantener exactamente los campos y comportamiento actuales. Para COMISION_CIERRE conservar datos personales, bancarios, fecha de ingreso y estado; añadir RUC, condiciones de comisión y fecha de vigencia; no solicitar sueldo básico ni generar RMV, bonos, adelantos, quincenas ni pagos mensuales. Valores iniciales: participación Oscar 45%, asistente 20% de dicha participación. Solo administrador configura condiciones futuras. Guardar versión de condiciones al vincular la operación; no modificar derechos ya generados. No permitir cambios retroactivos de modalidad: cualquier cambio futuro requiere registro de vigencia y conserva las obligaciones anteriores. No eliminar físicamente colaboradores con historial.
+
+## 7.3. Seguridad obligatoria (sustituye autenticación anónima y credenciales compartidas de secciones 2, 4, 5.7 y 6)
+Implementar Firebase Auth con identidad individual verificable, por ejemplo correo y contraseña, vinculada a un asistenteId único o rol administrador. Mantener pantalla de acceso e identidad visual, sin inicio con Google. No descargar listas privadas de usuarios, contraseñas ni configuración sensible a clientes no autorizados. Eliminar la dependencia de claves compartidas, claves legibles y autenticación anónima para datos de negocio. Migrar cuentas mediante procedimiento seguro de alta/restablecimiento, sin exponer credenciales. sessionStorage no constituye autorización; usar sesión de Firebase y cierre de sesión efectivo. Mantener ownerId remax_expo como ámbito adicional, nunca como único control.
+Aplicar reglas Firestore de denegación por defecto, identidad UID, rol, estado activo, propiedad de registro y modalidad. Roles y asignaciones solo modificables por administrador mediante operación privilegiada. Validar también en backend confiable las transiciones y cálculos económicos; no confiar en valores enviados por el cliente. Impedir consultas, lectura directa por ID, escrituras, exportaciones y acceso por rutas de datos ajenos. Los asistentes no pueden reasignar registros ni modificar su modalidad o permisos. Separar documentos económicos privados de documentos operativos, porque Firestore no oculta campos de documentos leídos. No enviar datos salariales, bancarios, configuración global, auditoría general ni información de terceros al cliente asistente. Para BASICO_BONOS mantener los cuatro módulos actuales y sus permisos operativos, limitados a registros propios; ocultar montos de bonos conforme al acceso restringido. Para COMISION_CIERRE habilitar Inicio, Nuevo registro, Registros, Calendario, Operaciones inmobiliarias y Mis comisiones, exclusivamente propios. Administrador accede a todos los módulos y filtros por modalidad y colaborador. Las métricas y tablas de equipo son exclusivas del administrador; asistentes solo ven sus métricas.
+El respaldo local existente no puede almacenar datos globales ni conceder acceso alternativo. Aislar caché por UID, limpiar al cerrar sesión/cambiar usuario y bloquear acceso si no puede comprobarse autorización; deshabilitar escrituras económicas offline y no simular sincronización exitosa. Revocar acceso de inactivos mediante Auth y reglas que consulten estado vigente. No confiar en ocultar menús. Probar reglas con Firebase Emulator Suite.
+
+## 7.4. Prospección y seguimiento comercial
+Reutilizar los cuatro bloques de Nuevo registro, las ocho objeciones, validaciones, re-llamadas, vistas y calendario existentes. Para COMISION_CIERRE reemplazar el bloque Captación y bono por Captación y seguimiento, sin generar montoBono. Asignación automática al asistente autenticado; administrador puede seleccionar colaborador activo. Mantener validación de celular duplicado sin revelar propietario, asistente ni detalles ajenos; realizar comprobación global en backend y devolver mensaje neutro para revisión administrativa. Mantener el flujo histórico sin alteraciones para BASICO_BONOS. Registrar responsable, fechas, notas y auditoría. El asistente comercial puede registrar contactos, llamadas, citas, confirmaciones y participación audiovisual; Oscar valida captación y controla publicación, interesados, visitas, negociación, cierre y cobro. No mostrar datos personales de compradores o arrendatarios que no sean necesarios para el seguimiento del asistente.
+Crear Operaciones inmobiliarias con vínculo permanente a prospecto/cita, inmueble y asistente originador. Una cita puede originar operaciones distintas solo con validación administrativa; evitar duplicidad de la misma operación. Distinguir captación de cierre comercial. Estados comerciales: PROSPECTO, CONTACTADO, INTERESADO, CITA_AGENDADA, CITA_CONFIRMADA, CITA_REALIZADA, CAPTADO, PRODUCCION_AUDIOVISUAL, PUBLICADO, GESTION_COMERCIAL, NEGOCIACION, CERRADO, SUSPENDIDO, CANCELADO, NO_CAPTADO. Permitir historial de transiciones y reprogramaciones; no borrar etapas. Separar estado económico del comercial. El asistente puede consultar el seguimiento completo propio, no modificar etapas reservadas a Oscar. Conservar alertas de re-llamada y vistas móviles existentes.
+
+## 7.5. Motor económico exclusivo COMISION_CIERRE
+Campos: código inmueble, tipo VENTA/ALQUILER, moneda PEN/USD, precio publicación, importe final de cierre, modalidad de comisión PORCENTAJE/FIJA, porcentaje pactado o importe fijo, condición IGV INCLUIDO/ADICIONAL, tasa IGV registrada (18% inicial), reparto INDIVIDUAL/50_50/60_40/40_60 (orden Oscar/colega), nombre y oficina del colega cuando aplique, porcentajes de Oscar y asistente, importes derivados, fecha cierre y cobro. Permitir comisión fija para alquiler o venta. No sumar monedas distintas en reportes; mostrar subtotales por moneda. No aplicar conversión implícita.
+Orden de cálculo obligatorio sobre comisión con IGV, conforme a la regla comercial indicada por Oscar (no representa determinación de impuestos):
+1. Base = importe cierre × porcentaje pactado / 100, o importe fijo pactado.
+2. Total con IGV = base si IGV incluido; si adicional, base × 1.18. No duplicar IGV.
+3. Parte propia = total con IGV × porcentaje de reparto Oscar / 100 (100, 50, 60 o 40). Colega = total − parte propia.
+4. Participación Oscar inicial = parte propia × 45%. Participación oficina = parte propia − participación Oscar inicial.
+5. Comisión asistente = participación Oscar inicial × 20%.
+6. Comisión Oscar final = participación Oscar inicial − comisión asistente.
+Calcular con aritmética decimal o unidades monetarias menores, redondear a dos decimales por etapa y asignar diferencias residuales a los importes calculados por resta. Validar importes no negativos, porcentajes 0–100, reparto total 100 y campos obligatorios. Mostrar desglose completo al administrador y al asistente originador en solo lectura, incluyendo importe de cierre, porcentaje pactado, reparto, participación Oscar inicial/final y comisión propia. Proyecciones deben identificarse como estimaciones; no crear deuda por una mera captación. Congelar condiciones e importes definitivos al cierre; cualquier corrección posterior requiere auditoría y autorización, sin sobrescribir pagos históricos. No descontar IGV de la base por decisión unilateral.
+
+## 7.6. Cobro, RxH y pago por operación
+Estados económicos independientes: PENDIENTE_CIERRE, CERRADA_PENDIENTE_COBRO, COBRADA_INTEGRA, RXH_PENDIENTE, PENDIENTE_PAGO, PAGADA. No permitir cobros ni pagos parciales para esta modalidad; conservar los parciales de la planilla histórica. Registrar importe íntegro correspondiente a nuestra parte, fecha y constancia de cobro; no exigir cobro de la parte del colega si este cobra independientemente. Si el importe no coincide con el esperado, bloquear confirmación hasta corrección administrativa auditada. Una vez confirmado el cobro íntegro, habilitar liquidación. Registrar RxH electrónico: número, fecha emisión/recepción, archivo opcional y estado. Asistente puede entregar su RxH; administrador valida y registra pago completo, fecha, medio y constancia. Sin retenciones automáticas: bruto igual a neto según condición solicitada; si una obligación legal exige retención, advertir y bloquear la liquidación hasta regularización, sin asumir exoneración. No crear quincenas, fin de mes ni pagos recurrentes. Usar transacción/idempotencia para impedir doble liquidación o pago. Mantener historial y exportación PDF/TXT por operación. No revertir un pago real mediante eliminación; correcciones mediante registro compensatorio auditado.
+Si el asistente cesa, revocar acceso, conservar su identidad histórica y todos sus vínculos; reconocer comisión por operaciones originadas durante su gestión que posteriormente cierren y se cobren. Administrador mantiene acceso para recibir RxH y pagar a inactivos. No reasignar derechos económicos por desactivación ni eliminar registros pendientes.
+
+## 7.7. Paneles y reportes
+Inicio administrador: mantener panel histórico y añadir vista comercial independiente con filtro por modalidad, colaborador, periodo y tipo de operación; indicadores prospectos, llamadas, citas, captaciones, publicaciones, operaciones en gestión/cerradas, comisiones proyectadas, pendientes de cobro, cobradas, pendientes de pago y pagadas, ingresos Oscar. No mezclar captaciones con cierres ni bonos con comisiones. Inicio asistente comercial: indicadores propios y accesos rápidos a operaciones y Mis comisiones. Registros y Calendario conservan UX actual, con consultas restringidas por identidad. Planilla filtra exclusivamente BASICO_BONOS en cálculo, fichas, exportaciones, históricos y resúmenes; no cambiar su motor ni sus datos. Crear Liquidación de comisiones (administrador) con filtros por asistente, operación, moneda, periodo, estado cobro, RxH y pago; Mis comisiones (asistente comercial) muestra exclusivamente sus operaciones, importes y comprobantes. Permitir exportaciones autorizadas con subtotales por moneda. Configuración: añadir condiciones comerciales y permisos específicos sin cambiar RMV ni bonos históricos.
+
+## 7.8. Extensión del modelo de datos y migración
+Conservar colecciones asistentes, citas, config, liquidaciones, audit_logs y sus IDs. Añadir campos opcionales modalidad y authUid a Asistente; modalidad de origen a Cita (sin reescribir montos históricos). Crear perfiles de autorización separados, operaciones_comerciales, datos_economicos_operacion, liquidaciones_comerciales y condiciones_comerciales versionadas; nombres adaptables al código real. OperacionComercial: id, ownerId, citaId, inmuebleId/codigo, asistenteOrigenId, modalidadOrigen, estadoComercial, fechas, responsables, notas, historial. DatosEconomicosOperacion: operacionId, asistenteOrigenId, moneda, precioPublicacion, importeCierre, metodoComision, porcentajePactado, importeFijo, condicionIgv, tasaIgv, repartoOscar, repartoColega, colegaNombre, colegaOficina, participacionOscar, participacionAsistente, versionCondiciones, totalComision, importeColega, partePropia, importeOficina, importeOscarInicial, importeAsistente, importeOscarFinal, estadoEconomico, fechaCierre, fechaCobro, importeCobrado. LiquidacionComercial: id único por operación, operacionId, asistenteOrigenId, moneda, importeBruto, importeNeto, rxhNumero, rxhFechaEmision, rxhFechaRecepcion, rxhEstado, rxhArchivo, estadoPago, fechaPago, medioPago, constanciaPago, auditoria. Restringir Storage y archivos por las mismas reglas de propiedad. Añadir eventos de auditoría comercial y seguridad sin alterar los existentes. No almacenar contraseñas en ConfigGeneral. Migración idempotente: identificar colaboradores y registros históricos, tratar ausencia de modalidad como BASICO_BONOS, vincular UID de manera verificada, conservar históricos inmutables, revisar huérfanos con administrador y no asignar registros ambiguos automáticamente. No recalcular liquidaciones cerradas.
+
+## 7.9. Pruebas de aceptación y entrega
+Antes/después: comparar resultados históricos de RMV, prorrateo, bonos, pagos parciales, RxH, PDF/TXT, filtros y calendario. Verificar que un nuevo asistente comercial no aparezca en planilla ni genere bonos. Probar aislamiento entre dos asistentes de la misma modalidad y de modalidades diferentes, accesos directos, consultas, exportaciones, caché, cambio de sesión, manipulación de UID/rol, inactivos y reglas de Storage. Verificar administrador conserva acceso. Probar venta/alquiler, comisión fija/porcentual, PEN/USD, IGV incluido/adicional, repartos 100/0, 50/50, 60/40 y 40/60, redondeos, cierre sin cobro, cobro íntegro, bloqueo de parcial, RxH, pago único, cese y posterior cierre. Caso de referencia: comisión total con IGV 10,000; individual: oficina 5,500, Oscar inicial 4,500, asistente 900, Oscar final 3,600; 50/50: colega 5,000, oficina 2,750, Oscar inicial 2,250, asistente 450, Oscar final 1,800; 60/40 a favor Oscar: colega 4,000, oficina 3,300, Oscar inicial 2,700, asistente 540, Oscar final 2,160; 40/60: colega 6,000, oficina 2,200, Oscar inicial 1,800, asistente 360, Oscar final 1,440. Verificar suma de distribuciones igual a total. Probar pago duplicado concurrente y preservación de derechos del inactivo. Entregar listado de archivos modificados, migraciones, reglas, índices, resultados reales de pruebas y limitaciones. No declarar pruebas ejecutadas si no se realizaron. No desplegar producción hasta aprobación administrativa. No añadir IA ni funcionalidades ajenas.

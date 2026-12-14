@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import {
   Building2,
   Lock,
+  Mail,
   Shield,
   AlertCircle,
   LockOpen,
@@ -14,87 +15,87 @@ import {
   CloudOff,
   Eye,
   EyeOff,
-  RefreshCw,
+  CheckCircle2,
+  KeyRound,
+  Info,
 } from 'lucide-react';
-import { ConfigGeneral, AccesoUsuario } from '../types';
+
+export const ADMIN_BOOTSTRAP_EMAIL = 'osruce@gmail.com';
 
 interface LockScreenProps {
-  config: ConfigGeneral;
-  onUnlock: (role: 'admin' | 'asistente', profileName?: string) => void;
-  user: any;
+  onEmailLogin: (email: string, password: string) => Promise<void>;
+  onBootstrapAdminAccount: (email: string, password: string) => Promise<void>;
+  onSendPasswordReset: (email: string) => Promise<void>;
+  isSubmitting: boolean;
+  authError: string | null;
+  authNotice: string | null;
+  cloudOnline: boolean;
   isSyncing: boolean;
-  cloudOnline?: boolean;
-  cloudSyncError?: string | null;
-  googleLoginError?: string | null;
-  onGoogleLogin: () => void;
-  onGoogleLogout: () => void;
-  onRetrySync?: () => void;
+  emailProviderDisabled?: boolean;
 }
 
 export default function LockScreen({
-  config,
-  onUnlock,
+  onEmailLogin,
+  onBootstrapAdminAccount,
+  onSendPasswordReset,
+  isSubmitting,
+  authError,
+  authNotice,
+  cloudOnline,
   isSyncing,
-  cloudOnline = true,
-  cloudSyncError,
-  onRetrySync,
+  emailProviderDisabled = false,
 }: LockScreenProps) {
-  const [selectedProfileId, setSelectedProfileId] = useState<string>('');
-  const [passwordInput, setPasswordInput] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [localError, setLocalError] = useState('');
+  const [mode, setMode] = useState<'login' | 'bootstrap_admin' | 'reset'>('login');
 
-  const defaultProfiles: AccesoUsuario[] = [
-    {
-      id: 'acc-1',
-      nombre: 'Oscar Russo',
-      usuario: 'oscar',
-      rol: 'admin',
-      clave: config.claveAdmin || 'admin123',
-    },
-    {
-      id: 'acc-2',
-      nombre: 'Asistente Principal',
-      usuario: 'asistente',
-      rol: 'asistente',
-      clave: config.claveAsistente || 'asistente123',
-    },
-  ];
-
-  const profiles =
-    config.accesosPermitidos && config.accesosPermitidos.length > 0
-      ? config.accesosPermitidos
-      : defaultProfiles;
-
-  const handleVerify = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg('');
+    setLocalError('');
 
-    if (!selectedProfileId) {
-      setErrorMsg('Seleccione un usuario autorizado antes de ingresar.');
+    const cleanInput = email.trim().toLowerCase();
+    if (!cleanInput || cleanInput.length < 3) {
+      setLocalError(
+        mode === 'login'
+          ? 'Ingrese su usuario o correo electrónico.'
+          : 'Ingrese un correo electrónico válido.'
+      );
       return;
     }
 
-    const selectedProfile = profiles.find((p) => p.id === selectedProfileId);
-    if (!selectedProfile) {
-      setErrorMsg('El perfil seleccionado no se encuentra disponible.');
+    if (mode === 'reset') {
+      if (!cleanInput.includes('@')) {
+        setLocalError(
+          'Para restablecer por correo ingrese un correo válido, o solicite al administrador un nuevo usuario y contraseña.'
+        );
+        return;
+      }
+      await onSendPasswordReset(cleanInput);
       return;
     }
 
-    if (!passwordInput.trim()) {
-      setErrorMsg('Ingrese su contraseña para continuar.');
+    if (!password || password.length < 6) {
+      setLocalError('Ingrese una contraseña válida (mínimo 6 caracteres).');
       return;
     }
 
-    if (passwordInput === selectedProfile.clave) {
-      onUnlock(selectedProfile.rol, selectedProfile.nombre);
-    } else {
-      setErrorMsg('La contraseña ingresada es incorrecta. Verifique e intente nuevamente.');
-      setPasswordInput('');
+    if (mode === 'bootstrap_admin') {
+      if (cleanInput !== ADMIN_BOOTSTRAP_EMAIL) {
+        setLocalError(
+          `La activación inicial de administrador está reservada exclusivamente para ${ADMIN_BOOTSTRAP_EMAIL}.`
+        );
+        return;
+      }
+      await onBootstrapAdminAccount(cleanInput, password);
+      return;
     }
+
+    await onEmailLogin(cleanInput, password);
   };
 
-  const activeProfile = profiles.find((p) => p.id === selectedProfileId);
+  const displayError = localError || authError;
 
   return (
     <div
@@ -102,166 +103,224 @@ export default function LockScreen({
       id="lock_screen_root"
     >
       <div className="max-w-md w-full bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-2xl overflow-hidden animate-fade-in">
-        {/* Cabecera de marca */}
+        {/* Cabecera corporativa */}
         <div className="px-6 py-6 bg-[#0B1120] border-b border-[#1E2D4A] text-center space-y-3">
           <div className="mx-auto w-12 h-12 bg-[#004CE6] rounded-xl flex items-center justify-center shadow-lg shadow-blue-900/30">
             <Building2 className="w-6 h-6 text-white" />
           </div>
           <div>
             <h1 className="text-lg font-bold text-white tracking-tight">
-              RE/MAX Power Expo <span className="text-sky-400">· RRHH y Citas</span>
+              RE/MAX Power Expo <span className="text-sky-400">· RRHH y Operaciones</span>
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Portal de acceso operativo y administrativo
+              Acceso individual con usuario y contraseña
             </p>
           </div>
         </div>
 
-        {/* Estado discreto de conexión y sincronización */}
+        {/* Estado discreto de red */}
         <div className="px-6 py-2.5 bg-[#0B1120]/70 border-b border-[#1E2D4A] flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-slate-300">
-            {cloudOnline && !cloudSyncError ? (
+            {cloudOnline ? (
               <>
                 <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span>
-                  {isSyncing ? 'Sincronizando datos con la nube...' : 'Conexión y respaldo en la nube activos'}
+                  {isSyncing ? 'Verificando sesión y permisos...' : 'Conexión segura con Firebase activa'}
                 </span>
               </>
             ) : (
               <>
                 <CloudOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="text-amber-300">
-                  {isSyncing ? 'Reconectando...' : 'Trabajando con copia local (sin conexión a la nube)'}
-                </span>
+                <span className="text-amber-300">Sin conexión a internet (se requiere red para iniciar sesión)</span>
               </>
             )}
           </div>
-          {onRetrySync && (cloudSyncError || !cloudOnline) && !isSyncing && (
-            <button
-              type="button"
-              onClick={onRetrySync}
-              className="text-xs text-sky-400 hover:text-sky-300 font-bold flex items-center gap-1 cursor-pointer shrink-0"
-              title="Reintentar sincronización"
-            >
-              <RefreshCw className="w-3 h-3" />
-              Reintentar
-            </button>
-          )}
         </div>
 
-        <div className="p-6 space-y-6">
-          {errorMsg && (
+        <div className="p-6 space-y-5">
+          {emailProviderDisabled && (
+            <div className="p-3.5 bg-amber-950/40 border border-amber-500/40 rounded-xl text-amber-200 text-xs space-y-1.5">
+              <div className="flex items-center gap-2 font-bold text-amber-300">
+                <Info className="w-4 h-4 shrink-0" />
+                Acción pendiente en la Consola de Firebase
+              </div>
+              <p className="leading-relaxed">
+                Habilite el método <strong>Correo electrónico / Contraseña</strong> en{' '}
+                <em>Firebase Console → checklist-cierre-app → Authentication → Sign-in method</em> para activar el acceso con cuentas individuales.
+              </p>
+            </div>
+          )}
+
+          {displayError && (
             <div
               className="p-3.5 bg-rose-950/40 border border-rose-500/40 rounded-xl text-rose-200 flex items-start gap-2.5 text-xs animate-fade-in"
               role="alert"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-              <span>{errorMsg}</span>
+              <span className="leading-relaxed">{displayError}</span>
             </div>
           )}
 
-          {/* Bloque 1: Acceso mediante usuario y contraseña */}
-          <form onSubmit={handleVerify} className="space-y-4">
+          {authNotice && (
+            <div className="p-3.5 bg-emerald-950/40 border border-emerald-500/40 rounded-xl text-emerald-200 flex items-start gap-2.5 text-xs animate-fade-in">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+              <span className="leading-relaxed">{authNotice}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white">Acceso con contraseña</h2>
-              <span className="text-xs text-slate-400">Sesión protegida</span>
+              <h2 className="text-sm font-bold text-white">
+                {mode === 'login'
+                  ? 'Iniciar sesión'
+                  : mode === 'bootstrap_admin'
+                  ? 'Activación inicial de Administrador'
+                  : 'Restablecer contraseña'}
+              </h2>
+              <span className="text-xs text-slate-400">Firebase Auth</span>
             </div>
 
             <div className="space-y-1.5">
-              <label
-                htmlFor="login_profile_select"
-                className="block text-xs font-bold text-slate-300"
-              >
-                Usuario autorizado
+              <label htmlFor="login_email_input" className="block text-xs font-bold text-slate-300">
+                {mode === 'login' ? 'Usuario o correo electrónico' : 'Correo electrónico'}
               </label>
-              <select
-                id="login_profile_select"
-                value={selectedProfileId}
-                onChange={(e) => {
-                  setSelectedProfileId(e.target.value);
-                  setErrorMsg('');
-                  setPasswordInput('');
-                }}
-                required
-                className="block w-full px-3 py-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-sm focus:outline-none focus:border-sky-400 cursor-pointer"
-              >
-                <option value="">Seleccione su perfil...</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre} — {p.rol === 'admin' ? 'Administrador' : 'Asistente'}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                  <Mail className="w-4 h-4" />
+                </span>
+                <input
+                  id="login_email_input"
+                  type={mode === 'login' ? 'text' : 'email'}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (localError) setLocalError('');
+                  }}
+                  placeholder={
+                    mode === 'bootstrap_admin'
+                      ? ADMIN_BOOTSTRAP_EMAIL
+                      : mode === 'reset'
+                      ? 'correo@ejemplo.com'
+                      : 'Ej. jheremy o osruce@gmail.com'
+                  }
+                  required
+                  autoComplete="username"
+                  className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                />
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+            {mode !== 'reset' && (
+              <div className="space-y-1.5">
                 <label
                   htmlFor="login_password_input"
                   className="block text-xs font-bold text-slate-300"
                 >
-                  Contraseña
+                  {mode === 'bootstrap_admin' ? 'Definir contraseña de administrador' : 'Contraseña'}
                 </label>
-                {activeProfile && (
-                  <span className="text-xs text-sky-400">
-                    Perfil: {activeProfile.rol === 'admin' ? 'Administrador' : 'Asistente'}
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="w-4 h-4" />
                   </span>
-                )}
+                  <input
+                    id="login_password_input"
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (localError) setLocalError('');
+                    }}
+                    placeholder="Ingrese su contraseña"
+                    required
+                    autoComplete={mode === 'bootstrap_admin' ? 'new-password' : 'current-password'}
+                    className="block w-full pl-9 pr-11 py-2.5 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-
-              <div className="relative">
-                <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                  <Lock className="w-4 h-4" />
-                </span>
-                <input
-                  id="login_password_input"
-                  type={showPassword ? 'text' : 'password'}
-                  value={passwordInput}
-                  onChange={(e) => {
-                    setPasswordInput(e.target.value);
-                    if (errorMsg) setErrorMsg('');
-                  }}
-                  placeholder={selectedProfileId ? 'Ingrese su contraseña' : 'Primero seleccione un usuario'}
-                  disabled={!selectedProfileId}
-                  required
-                  autoComplete="current-password"
-                  className="block w-full pl-9 pr-11 py-2.5 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  disabled={!selectedProfileId}
-                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-white disabled:opacity-40 cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
+            )}
 
             <button
               type="submit"
-              disabled={!selectedProfileId}
+              disabled={isSubmitting}
               className="w-full py-2.5 px-4 bg-[#004CE6] hover:bg-[#003EC2] text-white rounded-lg font-bold text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <LockOpen className="w-4 h-4" />
-              Ingresar al sistema
+              {mode === 'reset' ? (
+                <>
+                  <KeyRound className="w-4 h-4" />
+                  {isSubmitting ? 'Enviando enlace...' : 'Enviar enlace de contraseña'}
+                </>
+              ) : mode === 'bootstrap_admin' ? (
+                <>
+                  <Shield className="w-4 h-4" />
+                  {isSubmitting ? 'Activando cuenta...' : 'Activar cuenta administradora'}
+                </>
+              ) : (
+                <>
+                  <LockOpen className="w-4 h-4" />
+                  {isSubmitting ? 'Validando acceso...' : 'Ingresar al sistema'}
+                </>
+              )}
             </button>
           </form>
 
-          {/* Nota discreta de bloqueo automático */}
+          {/* Opciones secundarias discretas */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1E2D4A] text-xs">
+            {mode !== 'login' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setLocalError('');
+                }}
+                className="text-sky-400 hover:text-sky-300 font-bold cursor-pointer"
+              >
+                ← Volver a iniciar sesión
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('reset');
+                    setLocalError('');
+                  }}
+                  className="text-slate-400 hover:text-sky-300 cursor-pointer"
+                >
+                  ¿Olvidó su contraseña?
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('bootstrap_admin');
+                    setEmail(ADMIN_BOOTSTRAP_EMAIL);
+                    setLocalError('');
+                  }}
+                  className="text-slate-400 hover:text-sky-300 cursor-pointer"
+                >
+                  Activar cuenta Admin inicial
+                </button>
+              </>
+            )}
+          </div>
+
           <div className="flex items-start gap-2 text-xs text-slate-400 pt-1">
             <Shield className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Por seguridad de la información, al cerrar la pestaña o navegador la sesión se bloquea automáticamente.
+              Las cuentas son individuales y los permisos se validan directamente en Firebase. Los colaboradores deben solicitar su acceso al administrador.
             </p>
           </div>
         </div>
 
         <div className="bg-[#0B1120] px-6 py-3 text-center border-t border-[#1E2D4A]">
-          <p className="text-xs text-slate-400">
-            RE/MAX Power Expo · Lima, Perú
-          </p>
+          <p className="text-xs text-slate-400">RE/MAX Power Expo · Lima, Perú</p>
         </div>
       </div>
     </div>

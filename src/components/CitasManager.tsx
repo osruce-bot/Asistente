@@ -25,6 +25,7 @@ import {
   Coins,
   Building2,
   ClipboardCheck,
+  Briefcase,
 } from 'lucide-react';
 import {
   Asistente,
@@ -35,10 +36,17 @@ import {
   ConfigGeneral,
   PermisosAsistente,
   DEFAULT_PERMISOS_ASISTENTE,
+  ModalidadColaborador,
+  OperacionComercial,
 } from '../types';
 import { formatPEN } from '../utils/currency';
 import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
 import { capitalizeWords } from '../utils/string';
+import {
+  getEffectiveModalidad,
+  getModalidadShortLabel,
+  normalizePhoneNumber,
+} from '../utils/commercial';
 
 const DISTRITOS_LIMA_CALLAO_PROVINCIAS = Array.from(
   new Set([
@@ -80,6 +88,63 @@ const DISTRITOS_LIMA_CALLAO_PROVINCIAS = Array.from(
     'Cajatambo', 'Copa', 'Gorgor', 'Huancapón', 'Manás',
   ])
 ).sort((a, b) => a.localeCompare(b));
+
+const HORAS_CITA_SUGERIDAS: string[] = Array.from({ length: 30 }, (_, idx) => {
+  const totalMinutes = 7 * 60 + idx * 30;
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+  const mm = String(totalMinutes % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+});
+
+const normalizeHoraCitaInput = (raw: string): { valid: boolean; normalized: string } => {
+  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!cleaned) return { valid: true, normalized: '' };
+
+  let meridiem: 'am' | 'pm' | null = null;
+  let body = cleaned;
+  const meridiemMatch = body.match(/\s*(a\.?\s*m\.?|p\.?\s*m\.?)$/);
+  if (meridiemMatch) {
+    meridiem = meridiemMatch[1].startsWith('p') ? 'pm' : 'am';
+    body = body.slice(0, meridiemMatch.index).trim();
+  }
+
+  let hours = -1;
+  let minutes = 0;
+
+  const sepMatch = body.match(/^(\d{1,2})[:.hH](\d{1,2})$/);
+  if (sepMatch) {
+    hours = Number(sepMatch[1]);
+    minutes = Number(sepMatch[2]);
+  } else if (/^\d{3,4}$/.test(body)) {
+    const padded = body.padStart(4, '0');
+    hours = Number(padded.slice(0, 2));
+    minutes = Number(padded.slice(2, 4));
+  } else if (/^\d{1,2}$/.test(body)) {
+    hours = Number(body);
+    minutes = 0;
+  } else {
+    return { valid: false, normalized: raw };
+  }
+
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || minutes < 0 || minutes > 59) {
+    return { valid: false, normalized: raw };
+  }
+
+  if (meridiem) {
+    if (hours < 1 || hours > 12) {
+      return { valid: false, normalized: raw };
+    }
+    if (meridiem === 'pm' && hours < 12) hours += 12;
+    if (meridiem === 'am' && hours === 12) hours = 0;
+  } else if (hours < 0 || hours > 23) {
+    return { valid: false, normalized: raw };
+  }
+
+  return {
+    valid: true,
+    normalized: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+  };
+};
 
 const getCitaLabel = (status: EstadoCita) => {
   switch (status) {
@@ -179,15 +244,24 @@ interface CitasManagerProps {
   citas: Cita[];
   asistentes: Asistente[];
   config: ConfigGeneral;
-  onSaveCita: (cita: Cita) => void;
-  onDeleteCita: (id: string) => void;
+  onSaveCita: (cita: Cita) => void | Promise<void>;
+  onDeleteCita: (id: string) => void | Promise<void>;
   isSyncing: boolean;
   userRole?: 'admin' | 'asistente' | null;
+  userModalidad?: ModalidadColaborador;
+  currentAsistenteId?: string;
+  currentAuthUid?: string;
   permisosAsistente?: PermisosAsistente;
   onSaveAsistente?: (asistente: Asistente) => void;
   activeTab?: string;
   setActiveTab?: (tab: string) => void;
+  operaciones?: OperacionComercial[];
+  onCheckGlobalDuplicatePhone?: (phone: string, excludeCitaId?: string) => Promise<boolean>;
+  onPromoteCitaToOperacion?: (cita: Cita) => void;
 }
+
+const NEUTRAL_DUPLICATE_PHONE_MSG =
+  'Este número ya se encuentra registrado en el sistema; solicite revisión administrativa.';
 
 export default function CitasManager({
   citas,
@@ -196,19 +270,29 @@ export default function CitasManager({
   onSaveCita,
   onDeleteCita,
   userRole = 'admin',
+  userModalidad = 'BASICO_BONOS',
+  currentAsistenteId,
+  currentAuthUid,
   permisosAsistente = DEFAULT_PERMISOS_ASISTENTE,
   activeTab = 'citas',
   setActiveTab,
+  operaciones = [],
+  onCheckGlobalDuplicatePhone,
+  onPromoteCitaToOperacion,
 }: CitasManagerProps) {
-  const canEdit = userRole === 'admin' || permisosAsistente.puedeEditarRegistros;
-  const canDelete = userRole === 'admin' || permisosAsistente.puedeEliminarRegistros;
-  const canEditCierre = userRole === 'admin' || permisosAsistente.puedeCambiarEstadoCierre;
+  const isAdmin = userRole === 'admin';
+  const canEdit = isAdmin || permisosAsistente.puedeEditarRegistros;
+  const canDelete = isAdmin || permisosAsistente.puedeEliminarRegistros;
+  const canEditCierre = isAdmin || permisosAsistente.puedeCambiarEstadoCierre;
 
   // Estado del formulario de registro/edición
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [asistenteId, setAsistenteId] = useState('');
+  const [asistenteId, setAsistenteId] = useState(
+    !isAdmin && currentAsistenteId ? currentAsistenteId : ''
+  );
   const [fechaCita, setFechaCita] = useState('');
   const [horaCita, setHoraCita] = useState('');
+  const [horaCitaError, setHoraCitaError] = useState('');
   const [clienteNombre, setClienteNombre] = useState('');
   const [clienteCelular, setClienteCelular] = useState('');
   const [direccionPropiedad, setDireccionPropiedad] = useState('');
@@ -231,18 +315,76 @@ export default function CitasManager({
   const [distritoPropiedad, setDistritoPropiedad] = useState('');
   const [showDistritos, setShowDistritos] = useState(false);
 
+  // Validación global asíncrona de teléfono (índice telefonos_registrados sin PII)
+  const [isGlobalDuplicatePhone, setIsGlobalDuplicatePhone] = useState(false);
+  const [checkingGlobalPhone, setCheckingGlobalPhone] = useState(false);
+
   const activeAsistentes = React.useMemo(
     () => (asistentes || []).filter((as) => as.activo),
     [asistentes]
   );
 
-  const isCelularRepetido = React.useMemo(() => {
-    const cleanCelular = (clienteCelular || '').trim();
-    if (!cleanCelular) return false;
+  const selectedAsistenteObj = React.useMemo(
+    () => (asistentes || []).find((as) => as.id === asistenteId),
+    [asistentes, asistenteId]
+  );
+
+  const effectiveFormModalidad: ModalidadColaborador = React.useMemo(() => {
+    if (!isAdmin) return userModalidad;
+    if (selectedAsistenteObj) return getEffectiveModalidad(selectedAsistenteObj);
+    return 'BASICO_BONOS';
+  }, [isAdmin, userModalidad, selectedAsistenteObj]);
+
+  const isCommercialForm = effectiveFormModalidad === 'COMISION_CIERRE';
+
+  const isLocalDuplicatePhone = React.useMemo(() => {
+    const norm = normalizePhoneNumber(clienteCelular);
+    if (norm.length < 7) return false;
     return (citas || []).some(
-      (c) => c && (c.clienteCelular || '').trim() === cleanCelular && c.id !== editingId
+      (c) => c && normalizePhoneNumber(c.clienteCelular || '') === norm && c.id !== editingId
     );
   }, [clienteCelular, citas, editingId]);
+
+  React.useEffect(() => {
+    const norm = normalizePhoneNumber(clienteCelular);
+    if (!onCheckGlobalDuplicatePhone || norm.length < 7 || isLocalDuplicatePhone) {
+      setIsGlobalDuplicatePhone(false);
+      setCheckingGlobalPhone(false);
+      return;
+    }
+
+    // Si estamos editando y el número no cambió respecto al registro original, no bloquear
+    if (editingId) {
+      const originalCita = citas.find((c) => c.id === editingId);
+      if (originalCita && normalizePhoneNumber(originalCita.clienteCelular) === norm) {
+        setIsGlobalDuplicatePhone(false);
+        setCheckingGlobalPhone(false);
+        return;
+      }
+    }
+
+    let cancelled = false;
+    setCheckingGlobalPhone(true);
+    const timer = setTimeout(async () => {
+      try {
+        const exists = await onCheckGlobalDuplicatePhone(clienteCelular, editingId || undefined);
+        if (!cancelled) {
+          setIsGlobalDuplicatePhone(exists);
+        }
+      } catch {
+        if (!cancelled) setIsGlobalDuplicatePhone(false);
+      } finally {
+        if (!cancelled) setCheckingGlobalPhone(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [clienteCelular, editingId, citas, isLocalDuplicatePhone, onCheckGlobalDuplicatePhone]);
+
+  const isCelularRepetido = isLocalDuplicatePhone || isGlobalDuplicatePhone;
 
   // Búsqueda y filtros de Registros
   const [searchTerm, setSearchTerm] = useState('');
@@ -273,6 +415,7 @@ export default function CitasManager({
     setAsistenteId(cita.asistenteId || '');
     setFechaCita(cita.fechaCita || '');
     setHoraCita(cita.horaCita || '');
+    setHoraCitaError('');
     setClienteNombre(cita.clienteNombre || '');
     setClienteCelular(cita.clienteCelular || '');
     setDireccionPropiedad(cita.direccionPropiedad || '');
@@ -314,18 +457,29 @@ export default function CitasManager({
     }, 100);
   };
 
-  // Auto-seleccionar si existe exactamente un colaborador activo
+  // Auto-seleccionar el colaborador autenticado o si existe exactamente uno activo
   React.useEffect(() => {
+    if (!isAdmin && currentAsistenteId) {
+      setAsistenteId(currentAsistenteId);
+      return;
+    }
     if (!editingId && !asistenteId && activeAsistentes.length === 1) {
       setAsistenteId(activeAsistentes[0].id);
     }
-  }, [activeAsistentes, editingId, asistenteId]);
+  }, [activeAsistentes, editingId, asistenteId, isAdmin, currentAsistenteId]);
 
   const resetForm = () => {
     setEditingId(null);
-    setAsistenteId(activeAsistentes.length === 1 ? activeAsistentes[0].id : '');
+    setAsistenteId(
+      !isAdmin && currentAsistenteId
+        ? currentAsistenteId
+        : activeAsistentes.length === 1
+        ? activeAsistentes[0].id
+        : ''
+    );
     setFechaCita('');
     setHoraCita('');
+    setHoraCitaError('');
     setClienteNombre('');
     setClienteCelular('');
     setDireccionPropiedad('');
@@ -343,15 +497,17 @@ export default function CitasManager({
     });
     setFechaNuevaLlamada('');
     setDistritoPropiedad('');
+    setIsGlobalDuplicatePhone(false);
     setErrorMsg('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (!asistenteId) {
+    const finalAsistenteId = !isAdmin && currentAsistenteId ? currentAsistenteId : asistenteId;
+    if (!finalAsistenteId) {
       setErrorMsg('Seleccione el colaborador responsable antes de guardar el prospecto.');
       return;
     }
@@ -361,12 +517,31 @@ export default function CitasManager({
     }
 
     const cleanCelular = clienteCelular.trim();
-    const isDuplicateCelular = citas.some(
-      (c) => c.clienteCelular.trim() === cleanCelular && c.id !== editingId
+    const normCelular = normalizePhoneNumber(cleanCelular);
+    const isLocalDup = citas.some(
+      (c) => normalizePhoneNumber(c.clienteCelular) === normCelular && c.id !== editingId
     );
-    if (isDuplicateCelular) {
-      setErrorMsg(`El número de celular (${cleanCelular}) ya está registrado en otro prospecto.`);
+    if (isLocalDup) {
+      setErrorMsg(NEUTRAL_DUPLICATE_PHONE_MSG);
       return;
+    }
+
+    // Validación global contra telefonos_registrados/{hash} antes de persistir
+    if (onCheckGlobalDuplicatePhone) {
+      const originalCita = editingId ? citas.find((c) => c.id === editingId) : undefined;
+      const changedPhone =
+        !originalCita || normalizePhoneNumber(originalCita.clienteCelular) !== normCelular;
+      if (changedPhone) {
+        const existsGlobally = await onCheckGlobalDuplicatePhone(
+          cleanCelular,
+          editingId || undefined
+        );
+        if (existsGlobally) {
+          setIsGlobalDuplicatePhone(true);
+          setErrorMsg(NEUTRAL_DUPLICATE_PHONE_MSG);
+          return;
+        }
+      }
     }
 
     if (!fechaLlamada) {
@@ -378,17 +553,29 @@ export default function CitasManager({
       return;
     }
 
-    const selectedAsistente = asistentes.find((as) => as.id === asistenteId);
+    const horaCheck = normalizeHoraCitaInput(horaCita);
+    if (!horaCheck.valid) {
+      setHoraCitaError('Formato no válido. Ej.: 10:30, 15:00 o 3:30 pm');
+      setErrorMsg('La hora de cita ingresada no es válida. Use formato HH:MM (ej. 10:30 o 15:00) o 3:30 pm.');
+      return;
+    }
+    const finalHoraCita = horaCheck.normalized;
+
+    const selectedAsistente = asistentes.find((as) => as.id === finalAsistenteId);
     if (!selectedAsistente) {
       setErrorMsg('El colaborador seleccionado no es válido.');
       return;
     }
 
+    const existingCita = editingId ? citas.find((c) => c.id === editingId) : undefined;
+    const modalidadOrigen: ModalidadColaborador =
+      existingCita?.modalidadOrigen || getEffectiveModalidad(selectedAsistente);
+
     const finalEstadoCita = (estadoCita || EstadoCita.PROSPECTO) as EstadoCita;
     const finalEstadoCierre = canEditCierre
       ? ((estadoCierre || EstadoCierre.PENDIENTE) as EstadoCierre)
       : editingId
-      ? citas.find((c) => c.id === editingId)?.estadoCierre || EstadoCierre.PENDIENTE
+      ? existingCita?.estadoCierre || EstadoCierre.PENDIENTE
       : EstadoCierre.PENDIENTE;
 
     const todayStr = getLocalDateString();
@@ -402,12 +589,25 @@ export default function CitasManager({
       finalFechaNuevaLlamada = '';
     }
 
+    // En modalidad COMISION_CIERRE nunca se asigna montoBono (siempre 0)
+    const computedMontoBono =
+      modalidadOrigen === 'COMISION_CIERRE'
+        ? 0
+        : editingId
+        ? Number(montoBono)
+        : tipoOperacion === TipoOperacionCita.VENTA
+        ? config.bonoVentaPredeterminado || 150
+        : config.bonoAlquilerPredeterminado || 80;
+
     const compiledCita: Cita = {
       id: editingId || Math.random().toString(36).substring(2, 11),
-      asistenteId,
+      asistenteId: finalAsistenteId,
       asistenteNombre: selectedAsistente.nombreCompleto,
+      asistenteAuthUid: selectedAsistente.authUid || currentAuthUid || existingCita?.asistenteAuthUid,
+      modalidadOrigen,
+      operacionComercialId: existingCita?.operacionComercialId,
       fechaCita,
-      horaCita,
+      horaCita: finalHoraCita,
       clienteNombre: clienteNombre.trim(),
       clienteCelular: cleanCelular,
       direccionPropiedad: direccionPropiedad.trim(),
@@ -419,7 +619,7 @@ export default function CitasManager({
         finalEstadoCierre === EstadoCierre.CERRADO || finalEstadoCierre === EstadoCierre.LIQUIDADO
           ? fechaCierre || getLocalDateString()
           : '',
-      montoBono: Number(montoBono),
+      montoBono: computedMontoBono,
       notas: notas.trim(),
       fechaLlamada: fechaLlamada.trim(),
       horaLlamada: horaLlamada.trim(),
@@ -427,7 +627,7 @@ export default function CitasManager({
       distritoPropiedad: distritoPropiedad.trim(),
     };
 
-    onSaveCita(compiledCita);
+    await onSaveCita(compiledCita);
     setSuccessMsg(
       editingId ? 'Registro actualizado correctamente.' : 'Nuevo prospecto registrado con éxito.'
     );
@@ -631,12 +831,13 @@ export default function CitasManager({
                       id="select_asistente"
                       value={asistenteId}
                       onChange={(e) => setAsistenteId(e.target.value)}
-                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                      disabled={!isAdmin && Boolean(currentAsistenteId)}
+                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-75 disabled:cursor-not-allowed"
                     >
                       <option value="">Seleccione un colaborador...</option>
                       {activeAsistentes.map((as) => (
                         <option key={as.id} value={as.id}>
-                          {as.nombreCompleto} ({as.cargo})
+                          {as.nombreCompleto} ({getModalidadShortLabel(getEffectiveModalidad(as))})
                         </option>
                       ))}
                       {editingInactiveAsistente && (
@@ -672,12 +873,15 @@ export default function CitasManager({
                         }`}
                       />
                     </div>
+                    {checkingGlobalPhone && !isCelularRepetido && (
+                      <p className="mt-1.5 text-[11px] text-slate-400">
+                        Verificando disponibilidad del número...
+                      </p>
+                    )}
                     {isCelularRepetido && (
                       <div className="mt-2 p-2.5 bg-rose-950/40 border border-rose-500/40 rounded-lg text-rose-200 text-xs flex items-start gap-2">
                         <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                        <span>
-                          Este celular ya figura en otro registro. Corríjalo para habilitar los demás campos.
-                        </span>
+                        <span>{NEUTRAL_DUPLICATE_PHONE_MSG}</span>
                       </div>
                     )}
                   </div>
@@ -934,13 +1138,41 @@ export default function CitasManager({
                       <FieldTag kind="opcional" />
                     </div>
                     <input
-                      type="time"
+                      type="text"
                       id="input_hora_cita"
+                      list="hora_cita_sugerencias"
                       value={horaCita}
-                      onChange={(e) => setHoraCita(e.target.value)}
+                      onChange={(e) => {
+                        setHoraCita(e.target.value);
+                        if (horaCitaError) setHoraCitaError('');
+                      }}
+                      onBlur={() => {
+                        const res = normalizeHoraCitaInput(horaCita);
+                        if (res.valid) {
+                          setHoraCita(res.normalized);
+                          setHoraCitaError('');
+                        } else {
+                          setHoraCitaError('Formato no válido. Ej.: 10:30, 15:00 o 3:30 pm');
+                        }
+                      }}
+                      placeholder="Ej. 10:30, 15:00 o 3:30 pm"
+                      maxLength={12}
+                      autoComplete="off"
                       disabled={isCelularRepetido}
-                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
+                      className={`block w-full py-2.5 px-3 text-sm bg-[#111A2E] border rounded-lg focus:outline-none text-white disabled:opacity-50 disabled:cursor-not-allowed tabular-nums ${
+                        horaCitaError
+                          ? 'border-rose-500/70 focus:border-rose-400'
+                          : 'border-[#2A3B5C] focus:border-sky-400'
+                      }`}
                     />
+                    <datalist id="hora_cita_sugerencias">
+                      {HORAS_CITA_SUGERIDAS.map((slot) => (
+                        <option key={slot} value={slot} />
+                      ))}
+                    </datalist>
+                    {horaCitaError && (
+                      <p className="mt-1 text-xs text-rose-400">{horaCitaError}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1029,19 +1261,30 @@ export default function CitasManager({
                 </div>
               </section>
 
-              {/* BLOQUE 4: Captación y bono */}
+              {/* BLOQUE 4: Captación y bono (o Captación y seguimiento en modalidad comercial) */}
               <section className="p-4 sm:p-5 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-4">
                 <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2.5">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <ClipboardCheck className="w-4 h-4 text-sky-400" />
-                    4. Captación y bono
+                    {isCommercialForm ? '4. Captación y seguimiento' : '4. Captación y bono'}
                   </h3>
-                  <span className="text-xs text-slate-400">Estado comercial</span>
+                  <span className="text-xs text-slate-400">
+                    {isCommercialForm ? 'Modalidad comercial' : 'Estado comercial'}
+                  </span>
                 </div>
+
+                {isCommercialForm && (
+                  <div className="p-3 bg-emerald-950/30 border border-emerald-500/30 rounded-lg text-xs text-emerald-200 flex items-start gap-2">
+                    <Briefcase className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">
+                      Este registro corresponde a <strong>Comisión sobre cierre</strong>. No genera bono fijo ni ingresa a planilla mensual; al captarse pasa al módulo <em>Operaciones inmobiliarias</em>.
+                    </p>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* Estado de cierre */}
-                  <div>
+                  <div className={isCommercialForm || !isAdmin ? 'sm:col-span-2' : ''}>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="select_estado_cierre" className="text-xs font-bold text-slate-300">
                         Estado del cierre
@@ -1068,12 +1311,16 @@ export default function CitasManager({
                       <option value={EstadoCierre.DESCARTADO}>
                         Descartado: no procede
                       </option>
-                      <option value={EstadoCierre.CERRADO}>
-                        Cerrado: genera bono por cierre
-                      </option>
-                      <option value={EstadoCierre.LIQUIDADO}>
-                        Liquidado: bono pagado en planilla
-                      </option>
+                      {!isCommercialForm && (
+                        <>
+                          <option value={EstadoCierre.CERRADO}>
+                            Cerrado: genera bono por cierre
+                          </option>
+                          <option value={EstadoCierre.LIQUIDADO}>
+                            Liquidado: bono pagado en planilla
+                          </option>
+                        </>
+                      )}
                     </select>
                     {!canEditCierre && (
                       <p className="text-xs text-slate-400 mt-1">
@@ -1082,49 +1329,53 @@ export default function CitasManager({
                     )}
                   </div>
 
-                  {/* Bono por cierre */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label htmlFor="input_monto_bono" className="text-xs font-bold text-slate-300">
-                        Bono por cierre (S/)
-                      </label>
-                      <FieldTag kind="automatico" />
-                    </div>
-                    <div className="relative">
-                      <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400 text-sm font-bold">
-                        S/
-                      </span>
-                      <input
-                        type="number"
-                        id="input_monto_bono"
-                        value={montoBono}
-                        disabled
-                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E]/60 border border-[#1E2D4A] rounded-lg text-slate-300 font-bold cursor-not-allowed tabular-nums"
-                      />
-                    </div>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Se asigna automáticamente según el tipo de operación y la configuración vigente.
-                    </p>
-                  </div>
-
-                  {(estadoCierre === EstadoCierre.CERRADO || estadoCierre === EstadoCierre.LIQUIDADO) && (
-                    <div className="sm:col-span-2">
+                  {/* Bono por cierre: visible únicamente para Admin en modalidad BASICO_BONOS */}
+                  {isAdmin && !isCommercialForm && (
+                    <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <label htmlFor="input_fecha_cierre" className="text-xs font-bold text-slate-300">
-                          Fecha del cierre comercial
+                        <label htmlFor="input_monto_bono" className="text-xs font-bold text-slate-300">
+                          Bono por cierre (S/)
                         </label>
-                        <FieldTag kind="obligatorio" />
+                        <FieldTag kind="automatico" />
                       </div>
-                      <input
-                        type="date"
-                        id="input_fecha_cierre"
-                        value={fechaCierre}
-                        onChange={(e) => setFechaCierre(e.target.value)}
-                        disabled={!canEditCierre || isCelularRepetido}
-                        className="block w-full sm:max-w-xs py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
-                      />
+                      <div className="relative">
+                        <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400 text-sm font-bold">
+                          S/
+                        </span>
+                        <input
+                          type="number"
+                          id="input_monto_bono"
+                          value={montoBono}
+                          disabled
+                          className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E]/60 border border-[#1E2D4A] rounded-lg text-slate-300 font-bold cursor-not-allowed tabular-nums"
+                        />
+                      </div>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Se asigna automáticamente según el tipo de operación y la configuración vigente.
+                      </p>
                     </div>
                   )}
+
+                  {!isCommercialForm &&
+                    (estadoCierre === EstadoCierre.CERRADO ||
+                      estadoCierre === EstadoCierre.LIQUIDADO) && (
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label htmlFor="input_fecha_cierre" className="text-xs font-bold text-slate-300">
+                            Fecha del cierre comercial
+                          </label>
+                          <FieldTag kind="obligatorio" />
+                        </div>
+                        <input
+                          type="date"
+                          id="input_fecha_cierre"
+                          value={fechaCierre}
+                          onChange={(e) => setFechaCierre(e.target.value)}
+                          disabled={!canEditCierre || isCelularRepetido}
+                          className="block w-full sm:max-w-xs py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
+                        />
+                      </div>
+                    )}
                 </div>
               </section>
 
@@ -1198,21 +1449,23 @@ export default function CitasManager({
                 )}
               </div>
 
-              {/* Filtro Colaborador */}
-              <div>
-                <select
-                  value={filterAsistente}
-                  onChange={(e) => setFilterAsistente(e.target.value)}
-                  className="py-2.5 px-3 w-full text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
-                >
-                  <option value="TODOS">Todos los colaboradores</option>
-                  {asistentes.map((as) => (
-                    <option key={as.id} value={as.id}>
-                      {as.nombreCompleto}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Filtro Colaborador (solo Administrador) */}
+              {isAdmin && (
+                <div>
+                  <select
+                    value={filterAsistente}
+                    onChange={(e) => setFilterAsistente(e.target.value)}
+                    className="py-2.5 px-3 w-full text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                  >
+                    <option value="TODOS">Todos los colaboradores</option>
+                    {asistentes.map((as) => (
+                      <option key={as.id} value={as.id}>
+                        {as.nombreCompleto}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Filtro Estado Cita */}
               <div>
@@ -1243,29 +1496,33 @@ export default function CitasManager({
                   <option value={EstadoCierre.PENDIENTE}>Pendiente de cierre</option>
                   <option value={EstadoCierre.EN_SEGUIMIENTO}>En seguimiento</option>
                   <option value={EstadoCierre.DESCARTADO}>Descartado</option>
-                  <option value={EstadoCierre.CERRADO}>Cerrado (bono generado)</option>
-                  <option value={EstadoCierre.LIQUIDADO}>Liquidado (bono pagado)</option>
+                  <option value={EstadoCierre.CERRADO}>Cerrado</option>
+                  <option value={EstadoCierre.LIQUIDADO}>Liquidado</option>
                 </select>
               </div>
 
-              {/* Resumen cuantitativo diferenciando estimados vs generados */}
-              <div className="lg:col-span-2 grid grid-cols-3 gap-2 text-xs">
+              {/* Resumen cuantitativo: montos de bonos visibles únicamente para Administrador */}
+              <div className={`lg:col-span-2 grid ${isAdmin ? 'grid-cols-3' : 'grid-cols-1'} gap-2 text-xs`}>
                 <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-lg px-3 py-2">
-                  <span className="text-slate-400 block">Registros</span>
+                  <span className="text-slate-400 block">Registros encontrados</span>
                   <span className="text-sm font-bold text-white tabular-nums">{filteredCitas.length}</span>
                 </div>
-                <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-lg px-3 py-2">
-                  <span className="text-slate-400 block">Bonos estimados</span>
-                  <span className="text-sm font-bold text-sky-300 tabular-nums">
-                    {formatPEN(summaryBonos.estimados)}
-                  </span>
-                </div>
-                <div className="bg-[#0B1120] border border-emerald-500/30 rounded-lg px-3 py-2">
-                  <span className="text-emerald-300 block">Bonos generados</span>
-                  <span className="text-sm font-bold text-emerald-400 tabular-nums">
-                    {formatPEN(summaryBonos.generadosTotal)}
-                  </span>
-                </div>
+                {isAdmin && (
+                  <>
+                    <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-lg px-3 py-2">
+                      <span className="text-slate-400 block">Bonos estimados</span>
+                      <span className="text-sm font-bold text-sky-300 tabular-nums">
+                        {formatPEN(summaryBonos.estimados)}
+                      </span>
+                    </div>
+                    <div className="bg-[#0B1120] border border-emerald-500/30 rounded-lg px-3 py-2">
+                      <span className="text-emerald-300 block">Bonos generados</span>
+                      <span className="text-sm font-bold text-emerald-400 tabular-nums">
+                        {formatPEN(summaryBonos.generadosTotal)}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1376,7 +1633,7 @@ export default function CitasManager({
                           </div>
                         </div>
 
-                        {/* Inmueble + Bono */}
+                        {/* Inmueble + Bono (solo admin) */}
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="text-slate-300 min-w-0">
                             <span className="text-emerald-300 font-bold">
@@ -1390,30 +1647,56 @@ export default function CitasManager({
                               <p className="text-slate-400 truncate mt-0.5">{cita.direccionPropiedad}</p>
                             )}
                           </div>
-                          <div className="text-right">
-                            <span className="text-xs text-slate-400 block">
-                              {isGenerated
-                                ? 'Bono generado'
-                                : isDiscarded
-                                ? 'No aplica'
-                                : 'Bono estimado'}
-                            </span>
-                            <span
-                              className={`text-sm font-bold tabular-nums ${
-                                isGenerated
-                                  ? 'text-emerald-400'
-                                  : isDiscarded
-                                  ? 'text-slate-500 line-through'
-                                  : 'text-sky-300'
-                              }`}
-                            >
-                              {formatPEN(cita.montoBono)}
-                            </span>
-                          </div>
+                          {isAdmin && (
+                            <div className="text-right">
+                              {cita.modalidadOrigen === 'COMISION_CIERRE' ? (
+                                <span className="inline-flex px-2 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-500/30 font-bold text-[11px]">
+                                  Comisión s/ cierre
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="text-xs text-slate-400 block">
+                                    {isGenerated
+                                      ? 'Bono generado'
+                                      : isDiscarded
+                                      ? 'No aplica'
+                                      : 'Bono estimado'}
+                                  </span>
+                                  <span
+                                    className={`text-sm font-bold tabular-nums ${
+                                      isGenerated
+                                        ? 'text-emerald-400'
+                                        : isDiscarded
+                                        ? 'text-slate-500 line-through'
+                                        : 'text-sky-300'
+                                    }`}
+                                  >
+                                    {formatPEN(cita.montoBono)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {/* Acciones identificables */}
                         <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-[#1E2D4A]">
+                          {onPromoteCitaToOperacion &&
+                            (cita.modalidadOrigen === 'COMISION_CIERRE' ||
+                              getEffectiveModalidad(
+                                asistentes.find((a) => a.id === cita.asistenteId)
+                              ) === 'COMISION_CIERRE') && (
+                              <button
+                                type="button"
+                                onClick={() => onPromoteCitaToOperacion(cita)}
+                                className="px-3 py-1.5 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-300 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Briefcase className="w-3.5 h-3.5" />
+                                {operaciones.some((o) => o.citaId === cita.id)
+                                  ? 'Ver operación'
+                                  : 'Crear operación'}
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => setViewingCita(cita)}
@@ -1479,7 +1762,7 @@ export default function CitasManager({
                         <th className="py-3.5 px-4">Dirección / Distrito</th>
                         <th className="py-3.5 px-4">Motivo</th>
                         <th className="py-3.5 px-4">Estado cita</th>
-                        <th className="py-3.5 px-4">Bono / Cierre</th>
+                        <th className="py-3.5 px-4">{isAdmin ? 'Bono / Cierre' : 'Seguimiento'}</th>
                         <th className="py-3.5 px-4 text-right">Acciones</th>
                       </tr>
                     </thead>
@@ -1492,6 +1775,13 @@ export default function CitasManager({
                         const isDiscarded =
                           cita.estadoCierre === EstadoCierre.DESCARTADO ||
                           cita.estadoCita === EstadoCita.CANCELADA;
+                        const rowModalidad: ModalidadColaborador =
+                          cita.modalidadOrigen ||
+                          getEffectiveModalidad(
+                            asistentes.find((a) => a.id === cita.asistenteId)
+                          );
+                        const isCommercialRow = rowModalidad === 'COMISION_CIERRE';
+                        const linkedOp = operaciones.find((o) => o.citaId === cita.id);
 
                         return (
                           <tr
@@ -1504,6 +1794,17 @@ export default function CitasManager({
                               <span className="font-bold text-white text-sm block">
                                 {cita.asistenteNombre}
                               </span>
+                              {isAdmin && (
+                                <span
+                                  className={`inline-flex mt-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                    isCommercialRow
+                                      ? 'bg-emerald-950/50 text-emerald-300 border-emerald-500/35'
+                                      : 'bg-sky-950/40 text-sky-300 border-sky-500/30'
+                                  }`}
+                                >
+                                  {getModalidadShortLabel(rowModalidad)}
+                                </span>
+                              )}
                             </td>
 
                             {/* Llamada / Cita */}
@@ -1613,7 +1914,7 @@ export default function CitasManager({
                               </span>
                             </td>
 
-                            {/* Bono / Cierre */}
+                            {/* Bono / Cierre (montos visibles solo para Admin en BASICO_BONOS) */}
                             <td className="py-3.5 px-4">
                               <div className="space-y-1">
                                 <span
@@ -1623,32 +1924,52 @@ export default function CitasManager({
                                 >
                                   {getCierreLabel(cita.estadoCierre)}
                                 </span>
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className={`text-sm font-bold tabular-nums ${
-                                      isGenerated
-                                        ? 'text-emerald-400'
+                                {isAdmin && !isCommercialRow && (
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`text-sm font-bold tabular-nums ${
+                                        isGenerated
+                                          ? 'text-emerald-400'
+                                          : isDiscarded
+                                          ? 'text-slate-500 line-through'
+                                          : 'text-sky-300'
+                                      }`}
+                                    >
+                                      {formatPEN(cita.montoBono)}
+                                    </span>
+                                    <span className="text-xs text-slate-400">
+                                      {isGenerated
+                                        ? 'Generado'
                                         : isDiscarded
-                                        ? 'text-slate-500 line-through'
-                                        : 'text-sky-300'
-                                    }`}
-                                  >
-                                    {formatPEN(cita.montoBono)}
-                                  </span>
-                                  <span className="text-xs text-slate-400">
-                                    {isGenerated
-                                      ? 'Generado'
-                                      : isDiscarded
-                                      ? 'No aplica'
-                                      : 'Estimado'}
-                                  </span>
-                                </div>
+                                        ? 'No aplica'
+                                        : 'Estimado'}
+                                    </span>
+                                  </div>
+                                )}
+                                {isCommercialRow && (
+                                  <div className="text-[11px] text-emerald-300 font-bold">
+                                    {linkedOp
+                                      ? `Op. ${linkedOp.inmuebleCodigo}`
+                                      : 'Comisión s/ cierre'}
+                                  </div>
+                                )}
                               </div>
                             </td>
 
                             {/* Acciones */}
                             <td className="py-3.5 px-4 text-right">
                               <div className="flex items-center justify-end gap-1.5">
+                                {onPromoteCitaToOperacion && isCommercialRow && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onPromoteCitaToOperacion(cita)}
+                                    className="px-2.5 py-1.5 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-300 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                                    title="Gestionar en Operaciones inmobiliarias"
+                                  >
+                                    <Briefcase className="w-3.5 h-3.5" />
+                                    {linkedOp ? 'Operación' : 'A operación'}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setViewingCita(cita)}
@@ -1712,16 +2033,18 @@ export default function CitasManager({
             )}
           </div>
 
-          {/* Nota operativa */}
-          <div className="p-4 bg-[#111A2E] border border-[#1E2D4A] rounded-2xl flex gap-3 text-xs sm:text-sm text-slate-300">
-            <Coins className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-white">Criterio de bonos estimados vs. generados</p>
-              <p className="mt-0.5 text-slate-400">
-                Los bonos estimados corresponden a prospectos y citas en gestión. Únicamente las citas con cierre concretado («Cerrado» o «Liquidado») generan bono efectivo para planilla.
-              </p>
+          {/* Nota operativa (solo Admin) */}
+          {isAdmin && (
+            <div className="p-4 bg-[#111A2E] border border-[#1E2D4A] rounded-2xl flex gap-3 text-xs sm:text-sm text-slate-300">
+              <Coins className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-white">Criterio de bonos vs. comisión comercial</p>
+                <p className="mt-0.5 text-slate-400">
+                  En modalidad <strong>Básico + bonos</strong>, únicamente las citas con cierre concretado («Cerrado» o «Liquidado») generan bono efectivo para planilla. En modalidad <strong>Comisión sobre cierre</strong>, el seguimiento y liquidación se gestionan en <em>Operaciones inmobiliarias</em>.
+                </p>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -1750,7 +2073,7 @@ export default function CitasManager({
             </div>
 
             <div className="p-5 space-y-5 overflow-y-auto text-sm text-slate-300">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-[#0B1120] p-4 rounded-xl border border-[#1E2D4A]">
+              <div className={`grid grid-cols-2 ${isAdmin ? 'sm:grid-cols-3' : ''} gap-3 bg-[#0B1120] p-4 rounded-xl border border-[#1E2D4A]`}>
                 <div>
                   <span className="text-xs font-bold text-slate-400 block mb-1">Estado de cita</span>
                   <span
@@ -1773,17 +2096,27 @@ export default function CitasManager({
                   </span>
                 </div>
 
-                <div>
-                  <span className="text-xs font-bold text-slate-400 block mb-1">
-                    {viewingCita.estadoCierre === EstadoCierre.CERRADO ||
-                    viewingCita.estadoCierre === EstadoCierre.LIQUIDADO
-                      ? 'Bono generado'
-                      : 'Bono estimado'}
-                  </span>
-                  <span className="font-bold text-sky-400 text-base block tabular-nums">
-                    {formatPEN(viewingCita.montoBono)}
-                  </span>
-                </div>
+                {isAdmin && (
+                  <div>
+                    <span className="text-xs font-bold text-slate-400 block mb-1">
+                      {viewingCita.modalidadOrigen === 'COMISION_CIERRE'
+                        ? 'Modalidad'
+                        : viewingCita.estadoCierre === EstadoCierre.CERRADO ||
+                          viewingCita.estadoCierre === EstadoCierre.LIQUIDADO
+                        ? 'Bono generado'
+                        : 'Bono estimado'}
+                    </span>
+                    {viewingCita.modalidadOrigen === 'COMISION_CIERRE' ? (
+                      <span className="font-bold text-emerald-400 text-sm block">
+                        Comisión s/ cierre
+                      </span>
+                    ) : (
+                      <span className="font-bold text-sky-400 text-base block tabular-nums">
+                        {formatPEN(viewingCita.montoBono)}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">

@@ -42,6 +42,7 @@ import {
   MonthlyPayrollRow,
   round2,
 } from '../utils/payroll';
+import { isBasicoBonos } from '../utils/commercial';
 
 interface ReportesLiquidacionProps {
   asistentes: Asistente[];
@@ -171,12 +172,19 @@ export default function ReportesLiquidacion({
     setTimeout(() => setNotification(null), 4000);
   };
 
-  // Colaboradores relevantes en el periodo: todos los activos + inactivos que tengan liquidación o citas en el mes
+  // Exclusivamente modalidad BASICO_BONOS (COMISION_CIERRE nunca ingresa a planilla mensual)
+  const citasBasicoBonos = useMemo(
+    () => citas.filter((c) => c.modalidadOrigen !== 'COMISION_CIERRE'),
+    [citas]
+  );
+
+  // Colaboradores relevantes en el periodo: solo modalidad BASICO_BONOS (activos + inactivos con liquidación o citas)
   const relevantAsistentes = useMemo(() => {
     const map = new Map<string, Asistente>();
     asistentes.forEach((as) => {
+      if (!isBasicoBonos(as)) return;
       const hasLiq = liquidaciones.some((l) => l.asistenteId === as.id && l.mes === selectedMonth);
-      const hasCitas = citas.some(
+      const hasCitas = citasBasicoBonos.some(
         (c) => c.asistenteId === as.id && c.fechaCierre?.startsWith(selectedMonth)
       );
       if (as.activo || hasLiq || hasCitas) {
@@ -184,7 +192,7 @@ export default function ReportesLiquidacion({
       }
     });
     return Array.from(map.values());
-  }, [asistentes, liquidaciones, citas, selectedMonth]);
+  }, [asistentes, liquidaciones, citasBasicoBonos, selectedMonth]);
 
   const payrollRows = useMemo<MonthlyPayrollRow[]>(() => {
     return relevantAsistentes
@@ -193,9 +201,9 @@ export default function ReportesLiquidacion({
         const existingLiq = liquidaciones.find(
           (l) => l.asistenteId === as.id && l.mes === selectedMonth
         );
-        return buildMonthlyPayrollRow(as, selectedMonth, citas, config, existingLiq);
+        return buildMonthlyPayrollRow(as, selectedMonth, citasBasicoBonos, config, existingLiq);
       });
-  }, [relevantAsistentes, selectedAsistenteId, liquidaciones, selectedMonth, citas, config]);
+  }, [relevantAsistentes, selectedAsistenteId, liquidaciones, selectedMonth, citasBasicoBonos, config]);
 
   // Resumen superior (8 tarjetas)
   const periodSummary = useMemo(() => {
@@ -782,10 +790,10 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
         <div className="space-y-1">
           <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
             <Coins className="w-5 h-5 text-sky-400" />
-            Planilla dinámica, pagos y recibos por honorarios
+            Planilla dinámica, pagos y recibos por honorarios (Básico + bonos)
           </h2>
           <p className="text-xs sm:text-sm text-slate-400">
-            Cálculo proporcional automático sobre mes comercial de 30 días, control independiente de quincena y fin de mes y seguimiento de RxH.
+            Exclusiva para modalidad Básico + bonos. Cálculo proporcional automático sobre mes comercial de 30 días, control independiente de quincena y fin de mes y seguimiento de RxH.
           </p>
         </div>
 

@@ -1,33 +1,772 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper function to check if the user is authenticated (including anonymous).
+
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
 
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapEmail() {
+      return isVerifiedSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email == 'osruce@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isBootstrapEmail()
+      );
+    }
+
+    // Solo cuentas provisionadas explícitamente por el Administrador existen en perfiles_acceso
+    function hasPerfil() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/perfiles_acceso/$(request.auth.uid));
+    }
+
+    function getUserPerfil() {
+      return get(/databases/$(database)/documents/perfiles_acceso/$(request.auth.uid)).data;
+    }
+
+    function isActiveAssistant() {
+      return hasPerfil()
+        && getUserPerfil().activo == true
+        && getUserPerfil().role == 'ASISTENTE';
+    }
+
+    function isActiveCommercialAssistant() {
+      return isActiveAssistant()
+        && getUserPerfil().modalidad == 'COMISION_CIERRE';
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isReqStr(data, field, minLen, maxLen) {
+      return field in data && data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen;
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    // 3. Entity Validation Blueprints (Synchronized Verbatim with src/types.ts & firebase-blueprint.json)
+
+    function isValidAdminDoc(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'ownerId'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'ownerId'])
+        && isReqStr(data, 'uid', 1, 128) && data.uid == uid
+        && isReqStr(data, 'email', 3, 200)
+        && isReqStr(data, 'createdAt', 1, 40)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidPerfilAcceso(data, uid) {
+      return data.keys().hasAll(['uid', 'ownerId', 'email', 'nombre', 'role', 'activo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'ownerId', 'email', 'usuarioAcceso', 'nombre', 'role', 'modalidad', 'asistenteId', 'activo', 'createdAt', 'updatedAt'])
+        && isReqStr(data, 'uid', 1, 128) && data.uid == uid
+        && isReqStr(data, 'email', 3, 200)
+        && isOptStr(data, 'usuarioAcceso', 120)
+        && isReqStr(data, 'nombre', 1, 160)
+        && data.role in ['ADMIN', 'ASISTENTE']
+        && (!('modalidad' in data) || data.modalidad in ['BASICO_BONOS', 'COMISION_CIERRE'])
+        && isOptStr(data, 'asistenteId', 128)
+        && data.activo is bool
+        && isReqStr(data, 'createdAt', 1, 40)
+        && isReqStr(data, 'updatedAt', 1, 40)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidBovedaAcceso(data, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'asistenteId', 'asistenteAuthUid', 'usuarioAcceso', 'salt', 'iv', 'ciphertext', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'asistenteId', 'asistenteAuthUid', 'usuarioAcceso', 'salt', 'iv', 'ciphertext', 'updatedAt'])
+        && isReqStr(data, 'id', 1, 128) && data.id == docId
+        && isReqStr(data, 'asistenteId', 1, 128) && data.asistenteId == docId
+        && isReqStr(data, 'asistenteAuthUid', 1, 128)
+        && isReqStr(data, 'usuarioAcceso', 1, 120)
+        && isReqStr(data, 'salt', 8, 120)
+        && isReqStr(data, 'iv', 8, 120)
+        && isReqStr(data, 'ciphertext', 8, 1000)
+        && isReqStr(data, 'updatedAt', 1, 40)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidConfigGeneral(data) {
+      return data.keys().hasAll(['rmvVigente', 'bonoVentaPredeterminado', 'bonoAlquilerPredeterminado', 'ownerId'])
+        && data.keys().hasOnly([
+          'rmvVigente', 'bonoVentaPredeterminado', 'bonoAlquilerPredeterminado',
+          'historialRmv', 'permisosAsistente', 'permisosAsistenteComercial',
+          'historialCondicionesComerciales', 'nombreEmpresa', 'rucEmpresa',
+          'faseMigracion', 'claveAdmin', 'claveAsistente', 'accesosPermitidos', 'ownerId'
+        ])
+        && data.rmvVigente is number && data.rmvVigente > 0
+        && data.bonoVentaPredeterminado is number && data.bonoVentaPredeterminado >= 0
+        && data.bonoAlquilerPredeterminado is number && data.bonoAlquilerPredeterminado >= 0
+        && (!('historialRmv' in data) || (data.historialRmv is list && data.historialRmv.size() <= 100))
+        && (!('historialCondicionesComerciales' in data) || (data.historialCondicionesComerciales is list && data.historialCondicionesComerciales.size() <= 100))
+        && (!('accesosPermitidos' in data) || (data.accesosPermitidos is list && data.accesosPermitidos.size() <= 50))
+        && isOptStr(data, 'nombreEmpresa', 160)
+        && isOptStr(data, 'rucEmpresa', 20)
+        && (!('faseMigracion' in data) || data.faseMigracion in ['FASE_A', 'FASE_B'])
+        && isOptStr(data, 'claveAdmin', 120)
+        && isOptStr(data, 'claveAsistente', 120)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidConfigOperativa(data) {
+      return data.keys().hasAll(['ownerId', 'nombreEmpresa', 'permisosAsistente', 'permisosAsistenteComercial'])
+        && data.keys().hasOnly(['ownerId', 'nombreEmpresa', 'rucEmpresa', 'permisosAsistente', 'permisosAsistenteComercial'])
+        && data.ownerId == 'remax_expo'
+        && isReqStr(data, 'nombreEmpresa', 1, 160)
+        && isOptStr(data, 'rucEmpresa', 20)
+        && data.permisosAsistente is map
+        && data.permisosAsistenteComercial is map;
+    }
+
+    function isValidAsistente(data) {
+      return data.keys().hasAll(['id', 'nombreCompleto', 'dni', 'celular', 'correo', 'banco', 'tipoCuenta', 'numeroCuenta', 'cci', 'fechaIngreso', 'cargo', 'sueldoBasico', 'activo', 'ownerId'])
+        && data.keys().hasOnly([
+          'id', 'nombreCompleto', 'dni', 'ruc', 'celular', 'correo', 'banco',
+          'tipoCuenta', 'numeroCuenta', 'cci', 'fechaIngreso', 'cargo',
+          'sueldoBasico', 'activo', 'llamadasMensuales', 'modalidad', 'authUid',
+          'usuarioAcceso', 'condicionesComerciales', 'historialModalidad', 'ownerId'
+        ])
+        && isReqStr(data, 'id', 1, 128)
+        && isReqStr(data, 'nombreCompleto', 1, 160)
+        && isReqStr(data, 'dni', 1, 20)
+        && isOptStr(data, 'ruc', 20)
+        && isReqStr(data, 'celular', 1, 30)
+        && isReqStr(data, 'correo', 0, 200)
+        && isReqStr(data, 'banco', 0, 80)
+        && isReqStr(data, 'tipoCuenta', 0, 60)
+        && isReqStr(data, 'numeroCuenta', 0, 60)
+        && isReqStr(data, 'cci', 0, 60)
+        && isReqStr(data, 'fechaIngreso', 1, 20)
+        && isReqStr(data, 'cargo', 1, 120)
+        && data.sueldoBasico is number && data.sueldoBasico >= 0
+        && data.activo is bool
+        && (!('llamadasMensuales' in data) || data.llamadasMensuales is map)
+        && (!('modalidad' in data) || data.modalidad in ['BASICO_BONOS', 'COMISION_CIERRE'])
+        && isOptStr(data, 'authUid', 128)
+        && isOptStr(data, 'usuarioAcceso', 120)
+        && (!('condicionesComerciales' in data) || data.condicionesComerciales is map)
+        && (!('historialModalidad' in data) || (data.historialModalidad is list && data.historialModalidad.size() <= 50))
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidCita(data) {
+      return data.keys().hasAll(['id', 'asistenteId', 'asistenteNombre', 'fechaCita', 'horaCita', 'clienteNombre', 'clienteCelular', 'direccionPropiedad', 'tipoPropiedad', 'tipoOperacion', 'estadoCita', 'estadoCierre', 'montoBono', 'ownerId'])
+        && data.keys().hasOnly([
+          'id', 'asistenteId', 'asistenteNombre', 'asistenteAuthUid', 'modalidadOrigen',
+          'fechaCita', 'horaCita', 'clienteNombre', 'clienteCelular',
+          'direccionPropiedad', 'distritoPropiedad', 'tipoPropiedad', 'tipoOperacion',
+          'estadoCita', 'estadoCierre', 'fechaCierre', 'fechaLlamada', 'horaLlamada',
+          'fechaNuevaLlamada', 'montoBono', 'notas', 'operacionComercialId', 'ownerId'
+        ])
+        && isReqStr(data, 'id', 1, 128)
+        && isReqStr(data, 'asistenteId', 1, 128)
+        && isReqStr(data, 'asistenteNombre', 1, 160)
+        && isOptStr(data, 'asistenteAuthUid', 128)
+        && (!('modalidadOrigen' in data) || data.modalidadOrigen in ['BASICO_BONOS', 'COMISION_CIERRE'])
+        && isReqStr(data, 'fechaCita', 0, 20)
+        && isReqStr(data, 'horaCita', 0, 20)
+        && isReqStr(data, 'clienteNombre', 1, 160)
+        && isReqStr(data, 'clienteCelular', 1, 30)
+        && isReqStr(data, 'direccionPropiedad', 0, 300)
+        && isOptStr(data, 'distritoPropiedad', 100)
+        && isReqStr(data, 'tipoPropiedad', 1, 80)
+        && data.tipoOperacion in ['VENTA', 'ALQUILER']
+        && data.estadoCita in ['PROSPECTO', 'AGENDADA', 'REALIZADA', 'CANCELADA', 'REPROGRAMAR']
+        && data.estadoCierre in ['CAPTACION_EN_TRAMITE', 'PENDIENTE', 'EN_SEGUIMIENTO', 'DESCARTADO', 'CERRADO', 'LIQUIDADO']
+        && isOptStr(data, 'fechaCierre', 20)
+        && isOptStr(data, 'fechaLlamada', 20)
+        && isOptStr(data, 'horaLlamada', 20)
+        && isOptStr(data, 'fechaNuevaLlamada', 20)
+        && data.montoBono is number && data.montoBono >= 0
+        && isOptStr(data, 'notas', 2000)
+        && isOptStr(data, 'operacionComercialId', 128)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidTelefonoHash(data, hashId) {
+      return data.keys().hasAll(['hash', 'ownerId', 'asistenteOrigenUid', 'asistenteOrigenId', 'createdAt'])
+        && data.keys().hasOnly(['hash', 'ownerId', 'asistenteOrigenUid', 'asistenteOrigenId', 'createdAt'])
+        && isReqStr(data, 'hash', 16, 128) && data.hash == hashId
+        && isReqStr(data, 'asistenteOrigenUid', 1, 128)
+        && isReqStr(data, 'asistenteOrigenId', 1, 128)
+        && isReqStr(data, 'createdAt', 1, 40)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidLiquidacionMensual(data) {
+      return data.keys().hasAll(['id', 'asistenteId', 'asistenteNombre', 'mes', 'sueldoBasico', 'totalBonos', 'montoTotal', 'fechaPago', 'estado', 'citasLiquidadasIds', 'banco', 'numeroCuenta', 'cci', 'ownerId'])
+        && data.keys().hasOnly([
+          'id', 'asistenteId', 'asistenteNombre', 'mes', 'sueldoBasico', 'totalBonos',
+          'montoAdelantoQuincena', 'fechaPagoAdelanto', 'reciboAdelantoEntregado',
+          'estadoAdelanto', 'montoTotal', 'fechaPago', 'estado', 'citasLiquidadasIds',
+          'banco', 'numeroCuenta', 'cci', 'reciboHonorariosEntregado',
+          'cerradaHistorica', 'sueldoQuincena1', 'sueldoQuincena2', 'tramosAplicados',
+          'bonosVenta', 'bonosAlquiler', 'adelantosAdicionales',
+          'quincenaProgramada', 'quincenaPagada', 'quincenaEstado', 'quincenaFechaPago',
+          'finMesCalculado', 'finMesPagado', 'finMesEstado', 'finMesFechaPago',
+          'rxhQuincenaEstado', 'rxhQuincenaFecha', 'rxhQuincenaNumero',
+          'rxhFinMesEstado', 'rxhFinMesFecha', 'rxhFinMesNumero',
+          'observaciones', 'ownerId'
+        ])
+        && isReqStr(data, 'id', 1, 128)
+        && isReqStr(data, 'asistenteId', 1, 128)
+        && isReqStr(data, 'asistenteNombre', 1, 160)
+        && isReqStr(data, 'mes', 7, 20)
+        && data.sueldoBasico is number && data.sueldoBasico >= 0
+        && data.totalBonos is number && data.totalBonos >= 0
+        && data.montoTotal is number
+        && isReqStr(data, 'fechaPago', 1, 20)
+        && data.estado in ['PENDIENTE', 'PAGADO']
+        && data.citasLiquidadasIds is list && data.citasLiquidadasIds.size() <= 200
+        && isReqStr(data, 'banco', 0, 80)
+        && isReqStr(data, 'numeroCuenta', 0, 60)
+        && isReqStr(data, 'cci', 0, 60)
+        && isOptNum(data, 'montoAdelantoQuincena')
+        && isOptBool(data, 'reciboAdelantoEntregado')
+        && isOptBool(data, 'reciboHonorariosEntregado')
+        && (!('tramosAplicados' in data) || (data.tramosAplicados is list && data.tramosAplicados.size() <= 31))
+        && isOptStr(data, 'observaciones', 1000)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidOperacionComercial(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'citaId', 'inmuebleCodigo', 'asistenteOrigenId',
+          'asistenteOrigenNombre', 'asistenteOrigenUid', 'modalidadOrigen',
+          'tipoOperacion', 'distritoPropiedad', 'direccionPropiedad',
+          'tipoPropiedad', 'clienteNombre', 'clienteCelular', 'estado',
+          'fechaCreacion', 'fechaUltimaActualizacion', 'historial'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'citaId', 'inmuebleCodigo', 'asistenteOrigenId',
+          'asistenteOrigenNombre', 'asistenteOrigenUid', 'modalidadOrigen',
+          'tipoOperacion', 'distritoPropiedad', 'direccionPropiedad',
+          'tipoPropiedad', 'clienteNombre', 'clienteCelular', 'estado',
+          'fechaCreacion', 'fechaUltimaActualizacion', 'fechaCitaAgendada',
+          'horaCitaAgendada', 'fechaCaptacion', 'fechaPublicacion', 'fechaCierre',
+          'produccionAudiovisualNotas', 'portalUrls', 'autorizacionDuplicadoMotivo',
+          'historial'
+        ])
+        && isReqStr(data, 'id', 1, 128)
+        && isReqStr(data, 'citaId', 0, 128)
+        && isReqStr(data, 'inmuebleCodigo', 1, 60)
+        && isReqStr(data, 'asistenteOrigenId', 1, 128)
+        && isReqStr(data, 'asistenteOrigenNombre', 1, 160)
+        && isReqStr(data, 'asistenteOrigenUid', 0, 128)
+        && data.modalidadOrigen in ['BASICO_BONOS', 'COMISION_CIERRE']
+        && data.tipoOperacion in ['VENTA', 'ALQUILER']
+        && isReqStr(data, 'distritoPropiedad', 0, 100)
+        && isReqStr(data, 'direccionPropiedad', 0, 300)
+        && isReqStr(data, 'tipoPropiedad', 1, 80)
+        && isReqStr(data, 'clienteNombre', 1, 160)
+        && isReqStr(data, 'clienteCelular', 0, 30)
+        && data.estado in [
+          'PROSPECTO', 'CONTACTADO', 'INTERESADO', 'CITA_AGENDADA', 'CITA_CONFIRMADA',
+          'CITA_REALIZADA', 'CAPTADO', 'PRODUCCION_AUDIOVISUAL', 'PUBLICADO',
+          'GESTION_COMERCIAL', 'NEGOCIACION', 'CERRADO', 'SUSPENDIDO', 'CANCELADO', 'NO_CAPTADO'
+        ]
+        && isReqStr(data, 'fechaCreacion', 1, 40)
+        && isReqStr(data, 'fechaUltimaActualizacion', 1, 40)
+        && isOptStr(data, 'fechaCitaAgendada', 20)
+        && isOptStr(data, 'horaCitaAgendada', 20)
+        && isOptStr(data, 'fechaCaptacion', 20)
+        && isOptStr(data, 'fechaPublicacion', 20)
+        && isOptStr(data, 'fechaCierre', 20)
+        && isOptStr(data, 'produccionAudiovisualNotas', 2000)
+        && isOptStr(data, 'portalUrls', 1000)
+        && isOptStr(data, 'autorizacionDuplicadoMotivo', 500)
+        && data.historial is list && data.historial.size() >= 1 && data.historial.size() <= 100
+        && data.historial[0] is map
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidDatosEconomicos(data) {
+      return data.keys().hasAll([
+          'id', 'operacionId', 'ownerId', 'asistenteOrigenId', 'asistenteOrigenUid',
+          'asistenteOrigenNombre', 'codigoInmueble', 'tipoOperacion', 'moneda',
+          'importeCierre', 'comisionBase', 'comisionTotal', 'partePropia',
+          'importeOficina', 'importeOscarInicial', 'importeAsistente',
+          'importeOscarFinal', 'congeladoAlCierre', 'estadoEconomico',
+          'fechaCierre', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'operacionId', 'ownerId', 'asistenteOrigenId', 'asistenteOrigenUid',
+          'asistenteOrigenNombre', 'codigoInmueble', 'tipoOperacion', 'moneda',
+          'precioPublicacion', 'importeCierre', 'metodoComision', 'porcentajePactado',
+          'importeFijo', 'condicionIgv', 'tasaIgv', 'repartoTipo', 'repartoOscar',
+          'repartoColega', 'colegaNombre', 'colegaOficina', 'participacionOscar',
+          'participacionAsistente', 'versionCondiciones', 'comisionBase', 'comisionTotal',
+          'partePropia', 'importeColega', 'importeOficina', 'importeOscarInicial',
+          'importeAsistente', 'importeOscarFinal', 'congeladoAlCierre', 'estadoEconomico',
+          'fechaCierre', 'fechaCobro', 'importeCobrado', 'cobroSustentoUrl',
+          'cobroSustentoNombre', 'cobroSustentoPath', 'cobroObservacion',
+          'correccionAuditoriaMotivo', 'updatedAt'
+        ])
+        && isReqStr(data, 'id', 1, 128)
+        && isReqStr(data, 'operacionId', 1, 128)
+        && isReqStr(data, 'asistenteOrigenId', 1, 128)
+        && isReqStr(data, 'asistenteOrigenUid', 0, 128)
+        && isReqStr(data, 'asistenteOrigenNombre', 1, 160)
+        && isReqStr(data, 'codigoInmueble', 1, 60)
+        && data.tipoOperacion in ['VENTA', 'ALQUILER']
+        && data.moneda in ['PEN', 'USD']
+        && data.importeCierre is number && data.importeCierre >= 0
+        && data.comisionBase is number && data.comisionBase >= 0
+        && data.comisionTotal is number && data.comisionTotal >= 0
+        && data.partePropia is number && data.partePropia >= 0
+        && data.importeOficina is number && data.importeOficina >= 0
+        && data.importeOscarInicial is number && data.importeOscarInicial >= 0
+        && data.importeAsistente is number && data.importeAsistente >= 0
+        && data.importeOscarFinal is number && data.importeOscarFinal >= 0
+        && data.congeladoAlCierre is bool
+        && data.estadoEconomico in ['PENDIENTE_CIERRE', 'CERRADA_PENDIENTE_COBRO', 'COBRADA_INTEGRA', 'RXH_PENDIENTE', 'PENDIENTE_PAGO', 'PAGADA']
+        && isReqStr(data, 'fechaCierre', 0, 20)
+        && isOptStr(data, 'fechaCobro', 20)
+        && isOptNum(data, 'importeCobrado')
+        && isOptStr(data, 'cobroSustentoUrl', 1000)
+        && isOptStr(data, 'cobroSustentoNombre', 250)
+        && isOptStr(data, 'cobroSustentoPath', 500)
+        && isOptStr(data, 'cobroObservacion', 1000)
+        && isOptStr(data, 'correccionAuditoriaMotivo', 500)
+        && isReqStr(data, 'updatedAt', 1, 40)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidLiquidacionComercial(data) {
+      return data.keys().hasAll([
+          'id', 'operacionId', 'ownerId', 'codigoInmueble', 'asistenteId',
+          'asistenteAuthUid', 'asistenteNombre', 'moneda', 'importeComisionBruto',
+          'importeComisionNeto', 'retencionAplicable', 'estadoEconomico',
+          'fechaCierre', 'fechaCobro', 'rxhEstado', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'operacionId', 'ownerId', 'codigoInmueble', 'asistenteId',
+          'asistenteAuthUid', 'asistenteNombre', 'asistenteDni', 'asistenteRuc',
+          'asistenteActivoAlPagar', 'banco', 'numeroCuenta', 'cci', 'tipoOperacion',
+          'moneda', 'importeComisionBruto', 'importeComisionNeto', 'retencionAplicable',
+          'estadoEconomico', 'fechaCierre', 'fechaCobro', 'rxhNumero', 'rxhFechaEmision',
+          'rxhFechaRecepcion', 'rxhEstado', 'rxhArchivoUrl', 'rxhArchivoNombre',
+          'rxhArchivoPath', 'fechaPago', 'referenciaPago', 'pagadoPor', 'observaciones',
+          'ajustesCompensatorios', 'createdAt', 'updatedAt'
+        ])
+        && isReqStr(data, 'id', 1, 128)
+        && isReqStr(data, 'operacionId', 1, 128)
+        && isReqStr(data, 'codigoInmueble', 1, 60)
+        && isReqStr(data, 'asistenteId', 1, 128)
+        && isReqStr(data, 'asistenteAuthUid', 0, 128)
+        && isReqStr(data, 'asistenteNombre', 1, 160)
+        && data.moneda in ['PEN', 'USD']
+        && data.importeComisionBruto is number && data.importeComisionBruto >= 0
+        && data.importeComisionNeto is number && data.importeComisionNeto >= 0
+        && data.retencionAplicable is bool
+        && data.estadoEconomico in ['PENDIENTE_CIERRE', 'CERRADA_PENDIENTE_COBRO', 'COBRADA_INTEGRA', 'RXH_PENDIENTE', 'PENDIENTE_PAGO', 'PAGADA']
+        && isReqStr(data, 'fechaCierre', 0, 20)
+        && isReqStr(data, 'fechaCobro', 0, 20)
+        && data.rxhEstado in ['PENDIENTE', 'CARGADO', 'VALIDADO']
+        && isOptStr(data, 'rxhNumero', 60)
+        && isOptStr(data, 'rxhFechaEmision', 20)
+        && isOptStr(data, 'rxhFechaRecepcion', 20)
+        && isOptStr(data, 'rxhArchivoUrl', 1000)
+        && isOptStr(data, 'rxhArchivoNombre', 250)
+        && isOptStr(data, 'rxhArchivoPath', 500)
+        && isOptStr(data, 'fechaPago', 20)
+        && isOptStr(data, 'referenciaPago', 120)
+        && isOptStr(data, 'pagadoPor', 200)
+        && isOptStr(data, 'observaciones', 1000)
+        && (!('ajustesCompensatorios' in data) || (data.ajustesCompensatorios is list && data.ajustesCompensatorios.size() <= 50))
+        && isReqStr(data, 'createdAt', 1, 40)
+        && isReqStr(data, 'updatedAt', 1, 40)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'action', 'timestamp', 'details', 'usuario', 'ownerId'])
+        && data.keys().hasOnly([
+          'id', 'action', 'timestamp', 'details', 'usuario',
+          'asistenteNombre', 'mes', 'monto', 'moneda', 'ownerId'
+        ])
+        && isReqStr(data, 'id', 1, 128)
+        && data.action in [
+          'LIQUIDAR_CITAS', 'ENTREGA_RHE', 'PAGO_PLANILLA', 'CONFIG_CAMBIO',
+          'OPERACION_COMERCIAL', 'COBRO_COMERCIAL', 'LIQUIDACION_COMERCIAL',
+          'MIGRACION_SEGURIDAD', 'GESTION_COLABORADOR', 'OTRO'
+        ]
+        && isReqStr(data, 'timestamp', 1, 40)
+        && isReqStr(data, 'details', 1, 2000)
+        && isReqStr(data, 'usuario', 1, 200)
+        && isOptStr(data, 'asistenteNombre', 160)
+        && isOptStr(data, 'mes', 20)
+        && isOptNum(data, 'monto')
+        && (!('moneda' in data) || data.moneda in ['PEN', 'USD'])
+        && data.ownerId == 'remax_expo';
+    }
+
+    // 4. Collection Rules (All 13 Blueprint Collections)
+
     match /test/{docId} {
-      allow read, write: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerifiedSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isVerifiedSignedIn()
+        && isValidId(uid)
+        && isValidAdminDoc(incoming(), uid)
+        && ((isBootstrapEmail() && request.auth.uid == uid) || isAdmin());
+      allow update, delete: if false;
+    }
+
+    match /perfiles_acceso/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isVerifiedSignedIn()
+        && isValidId(uid)
+        && isValidPerfilAcceso(incoming(), uid)
+        && (
+          isAdmin() ||
+          (isBootstrapEmail() && request.auth.uid == uid && incoming().role == 'ADMIN')
+        );
+      allow update: if isVerifiedSignedIn()
+        && isValidId(uid)
+        && isValidPerfilAcceso(incoming(), uid)
+        && isAdmin()
+        && incoming().uid == existing().uid
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if false;
+    }
+
+    match /boveda_accesos/{asistenteId} {
+      allow get: if isAdmin() && isValidId(asistenteId);
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isAdmin() && isValidId(asistenteId) && isValidBovedaAcceso(incoming(), asistenteId);
+      allow update: if isAdmin()
+        && isValidId(asistenteId)
+        && isValidBovedaAcceso(incoming(), asistenteId)
+        && incoming().id == existing().id
+        && incoming().asistenteId == existing().asistenteId
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if isAdmin() && isValidId(asistenteId);
     }
 
     match /config_general/{configId} {
-      allow read, write: if isSignedIn();
+      allow get: if isAdmin() && isValidId(configId);
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isAdmin() && isValidId(configId) && isValidConfigGeneral(incoming());
+      allow update: if isAdmin()
+        && isValidId(configId)
+        && isValidConfigGeneral(incoming())
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if false;
+    }
+
+    match /config_operativa/{configId} {
+      allow get: if isSignedIn()
+        && isValidId(configId)
+        && configId == 'remax_expo'
+        && (isAdmin() || isActiveAssistant());
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(configId) && isValidConfigOperativa(incoming());
+      allow update: if isAdmin()
+        && isValidId(configId)
+        && isValidConfigOperativa(incoming())
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if false;
     }
 
     match /asistentes/{asistenteId} {
-      allow read, write: if isSignedIn();
+      allow get: if isSignedIn()
+        && isValidId(asistenteId)
+        && (
+          isAdmin() ||
+          (isActiveAssistant() && getUserPerfil().asistenteId == asistenteId)
+        );
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isAdmin() && isValidId(asistenteId) && isValidAsistente(incoming());
+      allow update: if isAdmin()
+        && isValidId(asistenteId)
+        && isValidAsistente(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if isAdmin() && isValidId(asistenteId);
     }
 
     match /citas/{citaId} {
-      allow read, write: if isSignedIn();
+      allow get: if isSignedIn()
+        && isValidId(citaId)
+        && (
+          isAdmin() ||
+          (isActiveAssistant() && existing().ownerId == 'remax_expo' && existing().asistenteAuthUid == request.auth.uid)
+        );
+      allow list: if isSignedIn() && (
+        (isAdmin() && resource.data.ownerId == 'remax_expo') ||
+        (isActiveAssistant() && resource.data.ownerId == 'remax_expo' && resource.data.asistenteAuthUid == request.auth.uid)
+      );
+      allow create: if isSignedIn()
+        && isValidId(citaId)
+        && isValidCita(incoming())
+        && (
+          isAdmin() ||
+          (
+            isActiveAssistant()
+            && incoming().asistenteAuthUid == request.auth.uid
+            && incoming().asistenteId == getUserPerfil().asistenteId
+            && incoming().estadoCierre != 'LIQUIDADO'
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(citaId)
+        && isValidCita(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && (
+          isAdmin() ||
+          (
+            isActiveAssistant()
+            && existing().asistenteAuthUid == request.auth.uid
+            && incoming().asistenteAuthUid == existing().asistenteAuthUid
+            && incoming().asistenteId == existing().asistenteId
+            && existing().estadoCierre != 'LIQUIDADO'
+            && incoming().estadoCierre != 'LIQUIDADO'
+            && incoming().montoBono == existing().montoBono
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fechaCita', 'horaCita', 'clienteNombre', 'clienteCelular',
+              'direccionPropiedad', 'distritoPropiedad', 'tipoPropiedad',
+              'tipoOperacion', 'estadoCita', 'estadoCierre', 'fechaCierre',
+              'fechaLlamada', 'horaLlamada', 'fechaNuevaLlamada', 'notas',
+              'operacionComercialId'
+            ])
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(citaId)
+        && (
+          isAdmin() ||
+          (isActiveAssistant() && existing().asistenteAuthUid == request.auth.uid && existing().estadoCierre != 'LIQUIDADO')
+        );
+    }
+
+    match /telefonos_registrados/{phoneHash} {
+      allow get: if isSignedIn()
+        && isValidId(phoneHash)
+        && (isAdmin() || isActiveAssistant());
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(phoneHash)
+        && isValidTelefonoHash(incoming(), phoneHash)
+        && (
+          isAdmin() ||
+          (isActiveAssistant() && incoming().asistenteOrigenUid == request.auth.uid)
+        );
+      allow update: if isSignedIn()
+        && isValidId(phoneHash)
+        && isValidTelefonoHash(incoming(), phoneHash)
+        && incoming().ownerId == existing().ownerId
+        && (
+          isAdmin() ||
+          (isActiveAssistant() && existing().asistenteOrigenUid == request.auth.uid && incoming().asistenteOrigenUid == existing().asistenteOrigenUid)
+        );
+      allow delete: if isAdmin() && isValidId(phoneHash);
     }
 
     match /liquidaciones/{liquidacionId} {
-      allow read, write: if isSignedIn();
+      allow get: if isAdmin() && isValidId(liquidacionId);
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isAdmin() && isValidId(liquidacionId) && isValidLiquidacionMensual(incoming());
+      allow update: if isAdmin()
+        && isValidId(liquidacionId)
+        && isValidLiquidacionMensual(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if isAdmin() && isValidId(liquidacionId);
+    }
+
+    match /operaciones_comerciales/{operacionId} {
+      allow get: if isSignedIn()
+        && isValidId(operacionId)
+        && (
+          isAdmin() ||
+          (isActiveCommercialAssistant() && existing().ownerId == 'remax_expo' && existing().asistenteOrigenUid == request.auth.uid)
+        );
+      allow list: if isSignedIn() && (
+        (isAdmin() && resource.data.ownerId == 'remax_expo') ||
+        (isActiveCommercialAssistant() && resource.data.ownerId == 'remax_expo' && resource.data.asistenteOrigenUid == request.auth.uid)
+      );
+      allow create: if isSignedIn()
+        && isValidId(operacionId)
+        && isValidOperacionComercial(incoming())
+        && (
+          isAdmin() ||
+          (
+            isActiveCommercialAssistant()
+            && incoming().asistenteOrigenUid == request.auth.uid
+            && incoming().asistenteOrigenId == getUserPerfil().asistenteId
+            && incoming().estado in [
+              'PROSPECTO', 'CONTACTADO', 'INTERESADO', 'CITA_AGENDADA',
+              'CITA_CONFIRMADA', 'CITA_REALIZADA', 'PRODUCCION_AUDIOVISUAL'
+            ]
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(operacionId)
+        && isValidOperacionComercial(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().asistenteOrigenId == existing().asistenteOrigenId
+        && (
+          isAdmin() ||
+          (
+            isActiveCommercialAssistant()
+            && existing().asistenteOrigenUid == request.auth.uid
+            && incoming().asistenteOrigenUid == existing().asistenteOrigenUid
+            && existing().estado in [
+              'PROSPECTO', 'CONTACTADO', 'INTERESADO', 'CITA_AGENDADA',
+              'CITA_CONFIRMADA', 'CITA_REALIZADA', 'CAPTADO', 'PRODUCCION_AUDIOVISUAL'
+            ]
+            && incoming().estado in [
+              'PROSPECTO', 'CONTACTADO', 'INTERESADO', 'CITA_AGENDADA',
+              'CITA_CONFIRMADA', 'CITA_REALIZADA', 'PRODUCCION_AUDIOVISUAL'
+            ]
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'estado', 'historial', 'fechaUltimaActualizacion',
+              'fechaCitaAgendada', 'horaCitaAgendada', 'produccionAudiovisualNotas',
+              'clienteNombre', 'direccionPropiedad', 'distritoPropiedad',
+              'tipoPropiedad', 'tipoOperacion'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(operacionId);
+    }
+
+    match /datos_economicos_operacion/{operacionId} {
+      allow get: if isSignedIn()
+        && isValidId(operacionId)
+        && (
+          isAdmin() ||
+          (isActiveCommercialAssistant() && existing().ownerId == 'remax_expo' && existing().asistenteOrigenUid == request.auth.uid)
+        );
+      allow list: if isSignedIn() && (
+        (isAdmin() && resource.data.ownerId == 'remax_expo') ||
+        (isActiveCommercialAssistant() && resource.data.ownerId == 'remax_expo' && resource.data.asistenteOrigenUid == request.auth.uid)
+      );
+      allow create: if isAdmin()
+        && isValidId(operacionId)
+        && isValidDatosEconomicos(incoming());
+      allow update: if isAdmin()
+        && isValidId(operacionId)
+        && isValidDatosEconomicos(incoming())
+        && incoming().id == existing().id
+        && incoming().operacionId == existing().operacionId
+        && incoming().ownerId == existing().ownerId
+        && existing().estadoEconomico != 'PAGADA';
+      allow delete: if isAdmin() && isValidId(operacionId);
+    }
+
+    match /liquidaciones_comerciales/{liquidacionId} {
+      allow get: if isSignedIn()
+        && isValidId(liquidacionId)
+        && (
+          isAdmin() ||
+          (isActiveCommercialAssistant() && existing().ownerId == 'remax_expo' && existing().asistenteAuthUid == request.auth.uid)
+        );
+      allow list: if isSignedIn() && (
+        (isAdmin() && resource.data.ownerId == 'remax_expo') ||
+        (isActiveCommercialAssistant() && resource.data.ownerId == 'remax_expo' && resource.data.asistenteAuthUid == request.auth.uid)
+      );
+      allow create: if isSignedIn()
+        && isValidId(liquidacionId)
+        && isValidLiquidacionComercial(incoming())
+        && (
+          isAdmin() ||
+          (
+            isActiveCommercialAssistant()
+            && incoming().asistenteAuthUid == request.auth.uid
+            && incoming().asistenteId == getUserPerfil().asistenteId
+            && incoming().estadoEconomico == 'RXH_PENDIENTE'
+            && incoming().rxhEstado == 'CARGADO'
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(liquidacionId)
+        && isValidLiquidacionComercial(incoming())
+        && incoming().id == existing().id
+        && incoming().operacionId == existing().operacionId
+        && incoming().ownerId == existing().ownerId
+        && (
+          (isAdmin() && existing().estadoEconomico != 'PAGADA') ||
+          (
+            isAdmin()
+            && existing().estadoEconomico == 'PAGADA'
+            && incoming().estadoEconomico == 'PAGADA'
+            && incoming().importeComisionNeto == existing().importeComisionNeto
+            && incoming().moneda == existing().moneda
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ajustesCompensatorios', 'updatedAt'])
+          ) ||
+          (
+            isActiveCommercialAssistant()
+            && existing().asistenteAuthUid == request.auth.uid
+            && incoming().asistenteAuthUid == existing().asistenteAuthUid
+            && existing().estadoEconomico in ['COBRADA_INTEGRA', 'RXH_PENDIENTE']
+            && incoming().estadoEconomico == 'RXH_PENDIENTE'
+            && incoming().rxhEstado == 'CARGADO'
+            && incoming().importeComisionBruto == existing().importeComisionBruto
+            && incoming().importeComisionNeto == existing().importeComisionNeto
+            && incoming().moneda == existing().moneda
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'rxhNumero', 'rxhFechaEmision', 'rxhFechaRecepcion', 'rxhEstado',
+              'rxhArchivoUrl', 'rxhArchivoNombre', 'rxhArchivoPath',
+              'retencionAplicable', 'estadoEconomico', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(liquidacionId);
     }
 
     match /audit_logs/{logId} {
-      allow read, write: if isSignedIn();
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && (
+          isAdmin() ||
+          (isActiveAssistant() && (incoming().usuario == request.auth.token.email || incoming().usuario == getUserPerfil().usuarioAcceso))
+        );
+      allow update, delete: if false;
     }
   }
 }
