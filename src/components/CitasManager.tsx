@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
   User,
@@ -22,10 +22,22 @@ import {
   X,
   ExternalLink,
   RotateCcw,
-  Coins,
   Building2,
   ClipboardCheck,
   Briefcase,
+  SlidersHorizontal,
+  ArrowUp,
+  ArrowDown,
+  Download,
+  History,
+  Link2,
+  Hash,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  ArchiveRestore,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   Asistente,
@@ -38,6 +50,7 @@ import {
   DEFAULT_PERMISOS_ASISTENTE,
   ModalidadColaborador,
   OperacionComercial,
+  LiquidacionMensual,
 } from '../types';
 import { formatPEN } from '../utils/currency';
 import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
@@ -47,10 +60,21 @@ import {
   getModalidadShortLabel,
   normalizePhoneNumber,
 } from '../utils/commercial';
+import {
+  ESTADO_CAPTACION_OPCIONES,
+  ESTADO_CITA_OPCIONES,
+  MOTIVOS_CANCELACION_OPCIONES,
+  getEffectiveMotivoCancelacion,
+  getEstadoCaptacionBadge,
+  getEstadoCaptacionLabel,
+  getEstadoCitaBadge,
+  getEstadoCitaLabel,
+} from '../utils/citaStatus';
+import { analyzeCitaDuplicates } from '../utils/citaHistory';
+import { exportHistorialCitaToExcel, exportProspectosToExcel } from '../utils/export';
 
 const DISTRITOS_LIMA_CALLAO_PROVINCIAS = Array.from(
   new Set([
-    // Lima Metropolitana
     'Ancón', 'Ate', 'Barranco', 'Breña', 'Carabayllo', 'Chaclacayo', 'Chorrillos', 'Cieneguilla', 'Comas',
     'El Agustino', 'Independencia', 'Jesús María', 'La Molina', 'La Victoria', 'Lima (Cercado)', 'Lince',
     'Los Olivos', 'Lurigancho-Chosica', 'Lurín', 'Magdalena del Mar', 'Miraflores', 'Pachacámac', 'Pucusana',
@@ -58,33 +82,23 @@ const DISTRITOS_LIMA_CALLAO_PROVINCIAS = Array.from(
     'San Isidro', 'San Juan de Lurigancho', 'San Juan de Miraflores', 'San Luis', 'San Martín de Porres',
     'San Miguel', 'Santa Anita', 'Santa María del Mar', 'Santa Rosa', 'Santiago de Surco', 'Surquillo',
     'Villa El Salvador', 'Villa María del Triunfo',
-    // Callao
     'Bellavista', 'Callao (Cercado)', 'Carmen de la Legua Reynoso', 'La Perla', 'La Punta', 'Mi Perú', 'Ventanilla',
-    // Cañete
     'San Vicente de Cañete', 'Asia', 'Chilca', 'Mala', 'Lunahuaná', 'Cerro Azul', 'Coayllo', 'Imperial', 'Nuevo Imperial',
-    'Pacarán', 'Quilmaná', 'San Antonio', 'San Luis', 'Santa Cruz de Flores', 'Zúñiga',
-    // Huaura (Huacho)
+    'Pacarán', 'Quilmaná', 'San Antonio', 'Santa Cruz de Flores', 'Zúñiga',
     'Huacho', 'Ambar', 'Carquín', 'Checras', 'Hualmay', 'Huaura', 'Leoncio Prado', 'Paccho', 'Santa María', 'Sayán', 'Végueta',
-    // Huaral
     'Huaral', 'Atavillos Alto', 'Atavillos Bajo', 'Aucos', 'Chancay', 'Ihuarí', 'Lampián', 'Pacaraos', 'San Miguel de Acos',
     'Santa Cruz de Andamarca', 'Sumbal', '27 de Noviembre',
-    // Huarochirí
     'Matucana', 'Antioquía', 'Callahuanca', 'Carampoma', 'Chicla', 'Cuenca', 'Huachupampa', 'Huanza', 'Huarochirí',
     'Lahuaytambo', 'Langa', 'Laraos', 'Mariatana', 'Ricardo Palma', 'San Andrés de Tudela', 'San Antonio de Chaclla',
     'San Bartolomé', 'San Damián', 'San Juan de Iris', 'San Juan de Tantaranche', 'San Lorenzo de Quinti',
     'San Mateo', 'San Mateo de Otao', 'San Pedro de Casta', 'San Pedro de Huancayre', 'Sangallaya', 'Santa Cruz de Cocachacra',
     'Santa Eulalia', 'Santiago de Anchucaya', 'Santiago de Tuna', 'Santo Domingo de los Olleros', 'Surco',
-    // Barranca
     'Barranca', 'Paramonga', 'Pativilca', 'Supe', 'Supe Puerto',
-    // Canta
     'Canta', 'Arahuay', 'Huamantanga', 'Huaros', 'Lachaqui', 'San Buenaventura', 'Santa Rosa de Quives',
-    // Yauyos
     'Yauyos', 'Alis', 'Ayauca', 'Ayaví', 'Cacra', 'Carania', 'Catahuasi', 'Chupamarca', 'Colonia', 'Hongos', 'Huacrapampa',
-    'Huampara', 'Huancaya', 'Huangáscar', 'Huantán', 'Laraos', 'Lincha', 'Madean', 'Omas', 'Putinja', 'Quinches',
+    'Huampara', 'Huancaya', 'Huangáscar', 'Huantán', 'Lincha', 'Madean', 'Omas', 'Putinja', 'Quinches',
     'Quinquera', 'San Joaquín', 'San Pedro de Pilas', 'Tanta', 'Tauripampa', 'Tomas', 'Vitis', 'Viñac',
-    // Oyón
     'Oyón', 'Andajes', 'Caujul', 'Cochamarca', 'Naván', 'Pachangara',
-    // Cajatambo
     'Cajatambo', 'Copa', 'Gorgor', 'Huancapón', 'Manás',
   ])
 ).sort((a, b) => a.localeCompare(b));
@@ -131,9 +145,7 @@ const normalizeHoraCitaInput = (raw: string): { valid: boolean; normalized: stri
   }
 
   if (meridiem) {
-    if (hours < 1 || hours > 12) {
-      return { valid: false, normalized: raw };
-    }
+    if (hours < 1 || hours > 12) return { valid: false, normalized: raw };
     if (meridiem === 'pm' && hours < 12) hours += 12;
     if (meridiem === 'am' && hours === 12) hours = 0;
   } else if (hours < 0 || hours > 23) {
@@ -146,79 +158,62 @@ const normalizeHoraCitaInput = (raw: string): { valid: boolean; normalized: stri
   };
 };
 
-const getCitaLabel = (status: EstadoCita) => {
-  switch (status) {
-    case EstadoCita.PROSPECTO:
-      return 'Prospecto';
-    case EstadoCita.REPROGRAMAR:
-      return 'Reprogramar';
-    case EstadoCita.AGENDADA:
-      return 'Agendada';
-    case EstadoCita.REALIZADA:
-      return 'Exitosa';
-    case EstadoCita.CANCELADA:
-      return 'Cancelada';
-    default:
-      return status;
-  }
+type ColumnId =
+  | 'asistente'
+  | 'fechaRegistro'
+  | 'propietario'
+  | 'telefono'
+  | 'distrito'
+  | 'direccion'
+  | 'inmueble'
+  | 'operacion'
+  | 'citaProgramada'
+  | 'seguimiento'
+  | 'contacto'
+  | 'estadoCita'
+  | 'estadoCaptacion'
+  | 'fechaCierre'
+  | 'motivoCancelacion'
+  | 'observaciones'
+  | 'bono';
+
+type ColumnWidthPreset = 'compacta' | 'normal' | 'amplia';
+
+interface ColumnPref {
+  id: ColumnId;
+  label: string;
+  visible: boolean;
+  width: ColumnWidthPreset;
+  adminOnly?: boolean;
+}
+
+const DEFAULT_COLUMNS: ColumnPref[] = [
+  { id: 'asistente', label: 'Asistente', visible: true, width: 'normal' },
+  { id: 'fechaRegistro', label: 'Fecha registro', visible: true, width: 'compacta' },
+  { id: 'propietario', label: 'Propietario', visible: true, width: 'normal' },
+  { id: 'telefono', label: 'Teléfono', visible: true, width: 'compacta' },
+  { id: 'distrito', label: 'Distrito', visible: true, width: 'compacta' },
+  { id: 'direccion', label: 'Dirección', visible: true, width: 'amplia' },
+  { id: 'inmueble', label: 'Inmueble / Cód.', visible: true, width: 'compacta' },
+  { id: 'operacion', label: 'Operación', visible: true, width: 'compacta' },
+  { id: 'citaProgramada', label: 'Fecha / Hora cita', visible: true, width: 'compacta' },
+  { id: 'seguimiento', label: 'Próximo seguimiento', visible: true, width: 'compacta' },
+  { id: 'contacto', label: 'Contacto', visible: false, width: 'compacta' },
+  { id: 'estadoCita', label: 'Estado para la cita', visible: true, width: 'normal' },
+  { id: 'estadoCaptacion', label: 'Estado de captación', visible: true, width: 'normal' },
+  { id: 'fechaCierre', label: 'Fecha cierre', visible: false, width: 'compacta' },
+  { id: 'motivoCancelacion', label: 'Motivo cancelación', visible: true, width: 'normal' },
+  { id: 'observaciones', label: 'Observaciones', visible: false, width: 'amplia' },
+  { id: 'bono', label: 'Bono (S/)', visible: true, width: 'compacta', adminOnly: true },
+];
+
+const WIDTH_CLASS_MAP: Record<ColumnWidthPreset, string> = {
+  compacta: 'min-w-[115px] max-w-[155px]',
+  normal: 'min-w-[155px] max-w-[210px]',
+  amplia: 'min-w-[210px] max-w-[300px]',
 };
 
-const getCitaBadge = (status: EstadoCita) => {
-  switch (status) {
-    case EstadoCita.PROSPECTO:
-      return 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/35';
-    case EstadoCita.REPROGRAMAR:
-      return 'bg-amber-500/15 text-amber-300 border border-amber-500/40 font-bold';
-    case EstadoCita.AGENDADA:
-      return 'bg-sky-500/15 text-sky-300 border border-sky-500/35';
-    case EstadoCita.REALIZADA:
-      return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35';
-    case EstadoCita.CANCELADA:
-      return 'bg-rose-500/15 text-rose-300 border border-rose-500/35';
-    default:
-      return 'bg-slate-500/15 text-slate-300 border border-slate-500/30';
-  }
-};
-
-const getCierreLabel = (status: EstadoCierre) => {
-  switch (status) {
-    case EstadoCierre.CAPTACION_EN_TRAMITE:
-      return 'Captación en trámite';
-    case EstadoCierre.PENDIENTE:
-      return 'Pendiente';
-    case EstadoCierre.EN_SEGUIMIENTO:
-      return 'En seguimiento';
-    case EstadoCierre.DESCARTADO:
-      return 'Descartado';
-    case EstadoCierre.CERRADO:
-      return 'Cerrado';
-    case EstadoCierre.LIQUIDADO:
-      return 'Liquidado';
-    default:
-      return status;
-  }
-};
-
-const getCierreBadge = (status: EstadoCierre) => {
-  switch (status) {
-    case EstadoCierre.CAPTACION_EN_TRAMITE:
-      return 'bg-sky-500/15 text-sky-300 border border-sky-500/35 font-bold';
-    case EstadoCierre.PENDIENTE:
-      return 'bg-slate-500/15 text-slate-300 border border-slate-500/35';
-    case EstadoCierre.EN_SEGUIMIENTO:
-      return 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
-    case EstadoCierre.DESCARTADO:
-      return 'bg-rose-500/15 text-rose-300 border border-rose-500/35';
-    case EstadoCierre.CERRADO:
-      return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-bold';
-    case EstadoCierre.LIQUIDADO:
-      return 'bg-blue-600/25 text-blue-200 border border-blue-400/40 font-bold';
-    default:
-      return 'bg-slate-500/15 text-slate-300 border border-slate-500/30';
-  }
-};
-
-function FieldTag({ kind }: { kind: 'obligatorio' | 'opcional' | 'automatico' }) {
+function FieldTag({ kind }: { kind: 'obligatorio' | 'opcional' | 'automatico' | 'condicional' }) {
   if (kind === 'obligatorio') {
     return (
       <span className="text-[11px] font-bold text-rose-300 bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 rounded">
@@ -233,6 +228,13 @@ function FieldTag({ kind }: { kind: 'obligatorio' | 'opcional' | 'automatico' })
       </span>
     );
   }
+  if (kind === 'condicional') {
+    return (
+      <span className="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 rounded">
+        Solo en Cancelada: Descartado
+      </span>
+    );
+  }
   return (
     <span className="text-[11px] font-normal text-slate-400 bg-[#16223B] border border-[#2A3B5C] px-1.5 py-0.5 rounded">
       Opcional
@@ -242,50 +244,69 @@ function FieldTag({ kind }: { kind: 'obligatorio' | 'opcional' | 'automatico' })
 
 interface CitasManagerProps {
   citas: Cita[];
+  deletedCitas?: Cita[];
   asistentes: Asistente[];
   config: ConfigGeneral;
+  liquidaciones?: LiquidacionMensual[];
   onSaveCita: (cita: Cita) => void | Promise<void>;
-  onDeleteCita: (id: string) => void | Promise<void>;
+  onSoftDeleteCita: (cita: Cita, motivo?: string) => void | Promise<void>;
+  onRestoreCita?: (cita: Cita) => void | Promise<void>;
+  onHardDeleteCita?: (cita: Cita) => void | Promise<void>;
   isSyncing: boolean;
   userRole?: 'admin' | 'asistente' | null;
   userModalidad?: ModalidadColaborador;
   currentAsistenteId?: string;
   currentAuthUid?: string;
+  currentUserName?: string;
   permisosAsistente?: PermisosAsistente;
-  onSaveAsistente?: (asistente: Asistente) => void;
   activeTab?: string;
   setActiveTab?: (tab: string) => void;
   operaciones?: OperacionComercial[];
-  onCheckGlobalDuplicatePhone?: (phone: string, excludeCitaId?: string) => Promise<boolean>;
+  onCheckGlobalDuplicatePhone?: (
+    phone: string,
+    excludeCitaId?: string
+  ) => Promise<{ exists: boolean; ownRecord: boolean }>;
   onPromoteCitaToOperacion?: (cita: Cita) => void;
+  focusCitaId?: string | null;
+  onClearFocusCita?: () => void;
 }
-
-const NEUTRAL_DUPLICATE_PHONE_MSG =
-  'Este número ya se encuentra registrado en el sistema; solicite revisión administrativa.';
 
 export default function CitasManager({
   citas,
+  deletedCitas = [],
   asistentes,
   config,
+  liquidaciones = [],
   onSaveCita,
-  onDeleteCita,
+  onSoftDeleteCita,
+  onRestoreCita,
+  onHardDeleteCita,
   userRole = 'admin',
   userModalidad = 'BASICO_BONOS',
   currentAsistenteId,
   currentAuthUid,
+  currentUserName = 'Usuario',
   permisosAsistente = DEFAULT_PERMISOS_ASISTENTE,
   activeTab = 'citas',
   setActiveTab,
   operaciones = [],
   onCheckGlobalDuplicatePhone,
   onPromoteCitaToOperacion,
+  focusCitaId,
+  onClearFocusCita,
 }: CitasManagerProps) {
   const isAdmin = userRole === 'admin';
   const canEdit = isAdmin || permisosAsistente.puedeEditarRegistros;
   const canDelete = isAdmin || permisosAsistente.puedeEliminarRegistros;
   const canEditCierre = isAdmin || permisosAsistente.puedeCambiarEstadoCierre;
 
-  // Estado del formulario de registro/edición
+  // Subvista en Registros: activos vs Papelera (solo Admin)
+  const [registrosView, setRegistrosView] = useState<'activos' | 'papelera'>('activos');
+  const [papeleraSearch, setPapeleraSearch] = useState('');
+  const [hardDeleteTarget, setHardDeleteTarget] = useState<Cita | null>(null);
+  const [restoreWarning, setRestoreWarning] = useState<{ cita: Cita; msg: string } | null>(null);
+
+  // Estado del formulario Nuevo Registro / Edición
   const [editingId, setEditingId] = useState<string | null>(null);
   const [asistenteId, setAsistenteId] = useState(
     !isAdmin && currentAsistenteId ? currentAsistenteId : ''
@@ -298,38 +319,142 @@ export default function CitasManager({
   const [direccionPropiedad, setDireccionPropiedad] = useState('');
   const [tipoPropiedad, setTipoPropiedad] = useState('');
   const [tipoOperacion, setTipoOperacion] = useState<TipoOperacionCita>(TipoOperacionCita.VENTA);
-  const [estadoCita, setEstadoCita] = useState<EstadoCita | ''>('');
-  const [estadoCierre, setEstadoCierre] = useState<EstadoCierre | ''>('');
+  const [codigoInmueble, setCodigoInmueble] = useState('');
+  const [enlaceAnuncio, setEnlaceAnuncio] = useState('');
+  const [estadoCita, setEstadoCita] = useState<EstadoCita>(EstadoCita.PROSPECTO);
+  const [estadoCierre, setEstadoCierre] = useState<EstadoCierre>(EstadoCierre.PENDIENTE);
   const [fechaCierre, setFechaCierre] = useState('');
   const [montoBono, setMontoBono] = useState<number>(config.bonoVentaPredeterminado);
+  const [motivoCancelacion, setMotivoCancelacion] = useState('');
   const [notas, setNotas] = useState('');
+  const [intentosContacto, setIntentosContacto] = useState<number>(1);
+  const [contactoEfectivo, setContactoEfectivo] = useState<boolean>(false);
 
   const [fechaLlamada, setFechaLlamada] = useState(getLocalDateString());
   const [horaLlamada, setHoraLlamada] = useState(() => {
     const d = new Date();
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   });
   const [fechaNuevaLlamada, setFechaNuevaLlamada] = useState('');
   const [distritoPropiedad, setDistritoPropiedad] = useState('');
   const [showDistritos, setShowDistritos] = useState(false);
 
-  // Validación global asíncrona de teléfono (índice telefonos_registrados sin PII)
-  const [isGlobalDuplicatePhone, setIsGlobalDuplicatePhone] = useState(false);
-  const [checkingGlobalPhone, setCheckingGlobalPhone] = useState(false);
+  // Confirmaciones de duplicado / multi-propiedad
+  const [confirmDifferentProperty, setConfirmDifferentProperty] = useState(false);
+  const [adminDuplicateOverride, setAdminDuplicateOverride] = useState(false);
+  const [adminOverrideMotivo, setAdminOverrideMotivo] = useState('');
+  const [globalPhoneCheck, setGlobalPhoneCheck] = useState<{
+    checking: boolean;
+    existsOtherAssistant: boolean;
+  }>({ checking: false, existsOtherAssistant: false });
+  const [isSaving, setIsSaving] = useState(false);
 
-  const activeAsistentes = React.useMemo(
+  // Filtros combinados en Registros
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterAsistente, setFilterAsistente] = useState('TODOS');
+  const [filterDistrito, setFilterDistrito] = useState('TODOS');
+  const [filterTipoPropiedad, setFilterTipoPropiedad] = useState('TODOS');
+  const [filterOperacion, setFilterOperacion] = useState('TODOS');
+  const [filterEstadoCita, setFilterEstadoCita] = useState('TODOS');
+  const [filterEstadoCierre, setFilterEstadoCierre] = useState('TODOS');
+  const [filterDateField, setFilterDateField] = useState<
+    'registro' | 'cita' | 'seguimiento' | 'cierre'
+  >('registro');
+  const [filterDateFrom, setFilterDateFrom] = useState('');
+  const [filterDateTo, setFilterDateTo] = useState('');
+  const [sortBy, setSortBy] = useState<
+    'reciente' | 'urgente' | 'fechaCita' | 'propietario'
+  >('urgente');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+
+  // Paginación
+  const [pageSize, setPageSize] = useState<number>(25);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+
+  // Columnas configurables (persistidas en localStorage por usuario)
+  const columnsStorageKey = `remax_registros_cols_v2_${currentAuthUid || userRole || 'anon'}`;
+  const [columnsConfig, setColumnsConfig] = useState<ColumnPref[]>(() => {
+    try {
+      const raw = localStorage.getItem(columnsStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ColumnPref[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const validIds = new Set(DEFAULT_COLUMNS.map((c) => c.id));
+          const merged = parsed.filter((c) => validIds.has(c.id));
+          const present = new Set(merged.map((c) => c.id));
+          DEFAULT_COLUMNS.forEach((def) => {
+            if (!present.has(def.id)) merged.push(def);
+          });
+          return merged;
+        }
+      }
+    } catch {
+      // ignore storage error
+    }
+    return DEFAULT_COLUMNS;
+  });
+  const [columnsModalOpen, setColumnsModalOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(columnsStorageKey, JSON.stringify(columnsConfig));
+    } catch {
+      // ignore
+    }
+  }, [columnsConfig, columnsStorageKey]);
+
+  const visibleColumns = useMemo(
+    () =>
+      columnsConfig.filter(
+        (col) => col.visible && (!col.adminOnly || isAdmin)
+      ),
+    [columnsConfig, isAdmin]
+  );
+
+  // Mensajes y modales
+  const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [softDeleteTarget, setSoftDeleteTarget] = useState<Cita | null>(null);
+  const [softDeleteMotivo, setSoftDeleteMotivo] = useState('');
+  const [viewingCita, setViewingCita] = useState<Cita | null>(null);
+  const [viewModalTab, setViewModalTab] = useState<'detalle' | 'historial'>('detalle');
+  const [inlineSavingId, setInlineSavingId] = useState<string | null>(null);
+
+  // Abrir registro específico desde Alertas
+  useEffect(() => {
+    if (!focusCitaId) return;
+    const found = citas.find((c) => c.id === focusCitaId);
+    if (found) {
+      setRegistrosView('activos');
+      setViewingCita(found);
+      setViewModalTab('detalle');
+    }
+    onClearFocusCita?.();
+  }, [focusCitaId, citas, onClearFocusCita]);
+
+  // Mantener viewingCita sincronizado con actualizaciones en vivo
+  useEffect(() => {
+    if (!viewingCita) return;
+    const fresh =
+      citas.find((c) => c.id === viewingCita.id) ||
+      deletedCitas.find((c) => c.id === viewingCita.id);
+    if (fresh) {
+      setViewingCita(fresh);
+    }
+  }, [citas, deletedCitas, viewingCita?.id]);
+
+  const activeAsistentes = useMemo(
     () => (asistentes || []).filter((as) => as.activo),
     [asistentes]
   );
 
-  const selectedAsistenteObj = React.useMemo(
+  const selectedAsistenteObj = useMemo(
     () => (asistentes || []).find((as) => as.id === asistenteId),
     [asistentes, asistenteId]
   );
 
-  const effectiveFormModalidad: ModalidadColaborador = React.useMemo(() => {
+  const effectiveFormModalidad: ModalidadColaborador = useMemo(() => {
     if (!isAdmin) return userModalidad;
     if (selectedAsistenteObj) return getEffectiveModalidad(selectedAsistenteObj);
     return 'BASICO_BONOS';
@@ -337,44 +462,75 @@ export default function CitasManager({
 
   const isCommercialForm = effectiveFormModalidad === 'COMISION_CIERRE';
 
-  const isLocalDuplicatePhone = React.useMemo(() => {
-    const norm = normalizePhoneNumber(clienteCelular);
-    if (norm.length < 7) return false;
-    return (citas || []).some(
-      (c) => c && normalizePhoneNumber(c.clienteCelular || '') === norm && c.id !== editingId
-    );
-  }, [clienteCelular, citas, editingId]);
+  // Análisis inteligente de duplicados (mismo propietario vs mismo inmueble)
+  const duplicateAnalysis = useMemo(
+    () =>
+      analyzeCitaDuplicates(
+        {
+          id: editingId,
+          clienteCelular,
+          clienteNombre,
+          distritoPropiedad,
+          direccionPropiedad,
+          enlaceAnuncio,
+          codigoInmueble,
+          tipoPropiedad,
+          tipoOperacion,
+        },
+        citas
+      ),
+    [
+      editingId,
+      clienteCelular,
+      clienteNombre,
+      distritoPropiedad,
+      direccionPropiedad,
+      enlaceAnuncio,
+      codigoInmueble,
+      tipoPropiedad,
+      tipoOperacion,
+      citas,
+    ]
+  );
 
-  React.useEffect(() => {
+  // Validación global contra índice hash para detectar teléfonos de OTROS asistentes sin exponer PII
+  useEffect(() => {
     const norm = normalizePhoneNumber(clienteCelular);
-    if (!onCheckGlobalDuplicatePhone || norm.length < 7 || isLocalDuplicatePhone) {
-      setIsGlobalDuplicatePhone(false);
-      setCheckingGlobalPhone(false);
+    if (!onCheckGlobalDuplicatePhone || norm.length < 7 || isAdmin) {
+      setGlobalPhoneCheck({ checking: false, existsOtherAssistant: false });
       return;
     }
 
-    // Si estamos editando y el número no cambió respecto al registro original, no bloquear
     if (editingId) {
       const originalCita = citas.find((c) => c.id === editingId);
       if (originalCita && normalizePhoneNumber(originalCita.clienteCelular) === norm) {
-        setIsGlobalDuplicatePhone(false);
-        setCheckingGlobalPhone(false);
+        setGlobalPhoneCheck({ checking: false, existsOtherAssistant: false });
         return;
       }
     }
 
+    // Si ya es del mismo asistente en `citas`, lo gestiona `duplicateAnalysis`
+    const inOwnList = citas.some(
+      (c) => normalizePhoneNumber(c.clienteCelular) === norm && c.id !== editingId
+    );
+    if (inOwnList) {
+      setGlobalPhoneCheck({ checking: false, existsOtherAssistant: false });
+      return;
+    }
+
     let cancelled = false;
-    setCheckingGlobalPhone(true);
+    setGlobalPhoneCheck({ checking: true, existsOtherAssistant: false });
     const timer = setTimeout(async () => {
       try {
-        const exists = await onCheckGlobalDuplicatePhone(clienteCelular, editingId || undefined);
+        const res = await onCheckGlobalDuplicatePhone(clienteCelular, editingId || undefined);
         if (!cancelled) {
-          setIsGlobalDuplicatePhone(exists);
+          setGlobalPhoneCheck({
+            checking: false,
+            existsOtherAssistant: res.exists && !res.ownRecord,
+          });
         }
       } catch {
-        if (!cancelled) setIsGlobalDuplicatePhone(false);
-      } finally {
-        if (!cancelled) setCheckingGlobalPhone(false);
+        if (!cancelled) setGlobalPhoneCheck({ checking: false, existsOtherAssistant: false });
       }
     }, 350);
 
@@ -382,21 +538,25 @@ export default function CitasManager({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [clienteCelular, editingId, citas, isLocalDuplicatePhone, onCheckGlobalDuplicatePhone]);
+  }, [clienteCelular, editingId, citas, isAdmin, onCheckGlobalDuplicatePhone]);
 
-  const isCelularRepetido = isLocalDuplicatePhone || isGlobalDuplicatePhone;
+  // Reiniciar checkbox de confirmación cuando cambian los datos clave
+  useEffect(() => {
+    setConfirmDifferentProperty(false);
+    setAdminDuplicateOverride(false);
+    setAdminOverrideMotivo('');
+  }, [clienteCelular, direccionPropiedad, distritoPropiedad, enlaceAnuncio, codigoInmueble]);
 
-  // Búsqueda y filtros de Registros
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterAsistente, setFilterAsistente] = useState('TODOS');
-  const [filterEstadoCita, setFilterEstadoCita] = useState('TODOS');
-  const [filterEstadoCierre, setFilterEstadoCierre] = useState('TODOS');
-
-  // Mensajes y modales
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [viewingCita, setViewingCita] = useState<Cita | null>(null);
+  // Auto-seleccionar asistente autenticado o único activo
+  useEffect(() => {
+    if (!isAdmin && currentAsistenteId) {
+      setAsistenteId(currentAsistenteId);
+      return;
+    }
+    if (!editingId && !asistenteId && activeAsistentes.length === 1) {
+      setAsistenteId(activeAsistentes[0].id);
+    }
+  }, [activeAsistentes, editingId, asistenteId, isAdmin, currentAsistenteId]);
 
   const handleOperationTypeChange = (type: TipoOperacionCita) => {
     setTipoOperacion(type);
@@ -408,65 +568,6 @@ export default function CitasManager({
       );
     }
   };
-
-  const handleEdit = (cita: Cita) => {
-    if (!cita || !canEdit) return;
-    setEditingId(cita.id);
-    setAsistenteId(cita.asistenteId || '');
-    setFechaCita(cita.fechaCita || '');
-    setHoraCita(cita.horaCita || '');
-    setHoraCitaError('');
-    setClienteNombre(cita.clienteNombre || '');
-    setClienteCelular(cita.clienteCelular || '');
-    setDireccionPropiedad(cita.direccionPropiedad || '');
-    setTipoPropiedad(cita.tipoPropiedad || '');
-    setTipoOperacion(cita.tipoOperacion || TipoOperacionCita.VENTA);
-    setEstadoCita(cita.estadoCita || '');
-    setEstadoCierre(cita.estadoCierre || '');
-    setFechaCierre(cita.fechaCierre || '');
-    setMontoBono(cita.montoBono ?? (config?.bonoVentaPredeterminado || 150));
-    setNotas(cita.notas || '');
-    setFechaLlamada(cita.fechaLlamada || getLocalDateString());
-    setHoraLlamada(
-      cita.horaLlamada ||
-        (() => {
-          const d = new Date();
-          return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-        })()
-    );
-    const todayStr = getLocalDateString();
-    const isReprog = cita.estadoCita === EstadoCita.REPROGRAMAR;
-    let initialFechaNueva = cita.fechaNuevaLlamada || '';
-    if (isReprog && (!initialFechaNueva || initialFechaNueva < todayStr)) {
-      initialFechaNueva = todayStr;
-    }
-    setFechaNuevaLlamada(initialFechaNueva);
-    setDistritoPropiedad(cita.distritoPropiedad || '');
-    setErrorMsg('');
-    setSuccessMsg('');
-
-    if (setActiveTab) {
-      setActiveTab('registrar');
-    }
-
-    setTimeout(() => {
-      const formElement = document.getElementById('cita_form_container');
-      if (formElement) {
-        formElement.scrollIntoView({ behavior: 'smooth' });
-      }
-    }, 100);
-  };
-
-  // Auto-seleccionar el colaborador autenticado o si existe exactamente uno activo
-  React.useEffect(() => {
-    if (!isAdmin && currentAsistenteId) {
-      setAsistenteId(currentAsistenteId);
-      return;
-    }
-    if (!editingId && !asistenteId && activeAsistentes.length === 1) {
-      setAsistenteId(activeAsistentes[0].id);
-    }
-  }, [activeAsistentes, editingId, asistenteId, isAdmin, currentAsistenteId]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -485,11 +586,16 @@ export default function CitasManager({
     setDireccionPropiedad('');
     setTipoPropiedad('');
     setTipoOperacion(TipoOperacionCita.VENTA);
-    setEstadoCita('');
-    setEstadoCierre('');
+    setCodigoInmueble('');
+    setEnlaceAnuncio('');
+    setEstadoCita(EstadoCita.PROSPECTO);
+    setEstadoCierre(EstadoCierre.PENDIENTE);
     setFechaCierre('');
     setMontoBono(config.bonoVentaPredeterminado);
+    setMotivoCancelacion('');
     setNotas('');
+    setIntentosContacto(1);
+    setContactoEfectivo(false);
     setFechaLlamada(getLocalDateString());
     setHoraLlamada(() => {
       const d = new Date();
@@ -497,59 +603,131 @@ export default function CitasManager({
     });
     setFechaNuevaLlamada('');
     setDistritoPropiedad('');
-    setIsGlobalDuplicatePhone(false);
+    setConfirmDifferentProperty(false);
+    setAdminDuplicateOverride(false);
+    setAdminOverrideMotivo('');
+    setGlobalPhoneCheck({ checking: false, existsOtherAssistant: false });
     setErrorMsg('');
   };
 
+  const handleEdit = (cita: Cita) => {
+    if (!cita || !canEdit) return;
+    setEditingId(cita.id);
+    setAsistenteId(cita.asistenteId || '');
+    setFechaCita(cita.fechaCita || '');
+    setHoraCita(cita.horaCita || '');
+    setHoraCitaError('');
+    setClienteNombre(cita.clienteNombre || '');
+    setClienteCelular(cita.clienteCelular || '');
+    setDireccionPropiedad(cita.direccionPropiedad || '');
+    setTipoPropiedad(cita.tipoPropiedad || '');
+    setTipoOperacion(cita.tipoOperacion || TipoOperacionCita.VENTA);
+    setCodigoInmueble(cita.codigoInmueble || '');
+    setEnlaceAnuncio(cita.enlaceAnuncio || '');
+    setEstadoCita(cita.estadoCita || EstadoCita.PROSPECTO);
+    setEstadoCierre(cita.estadoCierre || EstadoCierre.PENDIENTE);
+    setFechaCierre(cita.fechaCierre || '');
+    setMontoBono(cita.montoBono ?? (config?.bonoVentaPredeterminado || 150));
+
+    // Preservar motivo de cancelación histórico sin sobrescribir observaciones
+    const histMotivo = getEffectiveMotivoCancelacion(cita);
+    setMotivoCancelacion(histMotivo);
+    setNotas(cita.notas && cita.notas.trim() !== histMotivo ? cita.notas : '');
+    setIntentosContacto(typeof cita.intentosContacto === 'number' ? cita.intentosContacto : 1);
+    setContactoEfectivo(Boolean(cita.contactoEfectivo));
+
+    setFechaLlamada(cita.fechaLlamada || getLocalDateString());
+    setHoraLlamada(
+      cita.horaLlamada ||
+        (() => {
+          const d = new Date();
+          return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        })()
+    );
+    const todayStr = getLocalDateString();
+    let initialFechaNueva = cita.fechaNuevaLlamada || '';
+    if (cita.estadoCita === EstadoCita.REPROGRAMAR && (!initialFechaNueva || initialFechaNueva < todayStr)) {
+      initialFechaNueva = todayStr;
+    }
+    setFechaNuevaLlamada(initialFechaNueva);
+    setDistritoPropiedad(cita.distritoPropiedad || '');
+    setConfirmDifferentProperty(false);
+    setAdminDuplicateOverride(false);
+    setAdminOverrideMotivo('');
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    if (setActiveTab) setActiveTab('registrar');
+    setTimeout(() => {
+      document.getElementById('cita_form_container')?.scrollIntoView({ behavior: 'smooth' });
+    }, 100);
+  };
+
+  // Determinar si el guardado está bloqueado por duplicado
+  const isBlockedByCrossAssistant = !isAdmin && globalPhoneCheck.existsOtherAssistant;
+  const isBlockedByExactDuplicate =
+    duplicateAnalysis.kind === 'EXACT_DUPLICATE' && !(isAdmin && adminDuplicateOverride);
+  const needsDifferentPropertyCheck =
+    (duplicateAnalysis.kind === 'SAME_OWNER_OTHER_PROPERTY' ||
+      duplicateAnalysis.kind === 'POSSIBLE_DUPLICATE') &&
+    !confirmDifferentProperty;
+
+  const isMotivoCancelacionEnabled = estadoCita === EstadoCita.CANCELADA;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setErrorMsg('');
     setSuccessMsg('');
 
     const finalAsistenteId = !isAdmin && currentAsistenteId ? currentAsistenteId : asistenteId;
     if (!finalAsistenteId) {
-      setErrorMsg('Seleccione el colaborador responsable antes de guardar el prospecto.');
+      setErrorMsg('Seleccione el colaborador responsable antes de guardar el registro.');
       return;
     }
     if (!clienteCelular.trim()) {
-      setErrorMsg('Ingrese el número de celular de contacto del cliente.');
+      setErrorMsg('Ingrese el número de celular de contacto del propietario.');
       return;
     }
-
-    const cleanCelular = clienteCelular.trim();
-    const normCelular = normalizePhoneNumber(cleanCelular);
-    const isLocalDup = citas.some(
-      (c) => normalizePhoneNumber(c.clienteCelular) === normCelular && c.id !== editingId
-    );
-    if (isLocalDup) {
-      setErrorMsg(NEUTRAL_DUPLICATE_PHONE_MSG);
-      return;
-    }
-
-    // Validación global contra telefonos_registrados/{hash} antes de persistir
-    if (onCheckGlobalDuplicatePhone) {
-      const originalCita = editingId ? citas.find((c) => c.id === editingId) : undefined;
-      const changedPhone =
-        !originalCita || normalizePhoneNumber(originalCita.clienteCelular) !== normCelular;
-      if (changedPhone) {
-        const existsGlobally = await onCheckGlobalDuplicatePhone(
-          cleanCelular,
-          editingId || undefined
-        );
-        if (existsGlobally) {
-          setIsGlobalDuplicatePhone(true);
-          setErrorMsg(NEUTRAL_DUPLICATE_PHONE_MSG);
-          return;
-        }
-      }
-    }
-
     if (!fechaLlamada) {
-      setErrorMsg('No se ha establecido la fecha de registro del prospecto.');
+      setErrorMsg('No se ha establecido la fecha de registro.');
       return;
     }
     if (!distritoPropiedad.trim()) {
       setErrorMsg('Seleccione o escriba el distrito del inmueble.');
+      return;
+    }
+
+    if (isBlockedByCrossAssistant) {
+      setErrorMsg(
+        'Este teléfono ya está siendo gestionado por otro colaborador. Solicite autorización al administrador para evitar conflictos de asignación.'
+      );
+      return;
+    }
+
+    if (duplicateAnalysis.kind === 'EXACT_DUPLICATE') {
+      if (!isAdmin) {
+        setErrorMsg(
+          'Registro duplicado detectado: ya existe un registro activo para este propietario y el mismo inmueble. Si se trata de una segunda propiedad, ingrese su dirección o distrito diferente.'
+        );
+        return;
+      }
+      if (!adminDuplicateOverride || !adminOverrideMotivo.trim()) {
+        setErrorMsg(
+          'Duplicado exacto detectado. Para guardar excepcionalmente como administrador, marque la autorización e indique el motivo.'
+        );
+        return;
+      }
+    }
+
+    if (
+      (duplicateAnalysis.kind === 'SAME_OWNER_OTHER_PROPERTY' ||
+        duplicateAnalysis.kind === 'POSSIBLE_DUPLICATE') &&
+      !confirmDifferentProperty
+    ) {
+      setErrorMsg(
+        'Confirme que este registro corresponde a un inmueble distinto antes de guardar.'
+      );
       return;
     }
 
@@ -571,16 +749,15 @@ export default function CitasManager({
     const modalidadOrigen: ModalidadColaborador =
       existingCita?.modalidadOrigen || getEffectiveModalidad(selectedAsistente);
 
-    const finalEstadoCita = (estadoCita || EstadoCita.PROSPECTO) as EstadoCita;
-    const finalEstadoCierre = canEditCierre
-      ? ((estadoCierre || EstadoCierre.PENDIENTE) as EstadoCierre)
+    const finalEstadoCita: EstadoCita = estadoCita || EstadoCita.PROSPECTO;
+    const finalEstadoCierre: EstadoCierre = canEditCierre
+      ? estadoCierre || EstadoCierre.PENDIENTE
       : editingId
       ? existingCita?.estadoCierre || EstadoCierre.PENDIENTE
       : EstadoCierre.PENDIENTE;
 
     const todayStr = getLocalDateString();
     let finalFechaNuevaLlamada = fechaNuevaLlamada;
-
     if (finalEstadoCita === EstadoCita.REPROGRAMAR) {
       if (!finalFechaNuevaLlamada || finalFechaNuevaLlamada < todayStr) {
         finalFechaNuevaLlamada = todayStr;
@@ -589,7 +766,6 @@ export default function CitasManager({
       finalFechaNuevaLlamada = '';
     }
 
-    // En modalidad COMISION_CIERRE nunca se asigna montoBono (siempre 0)
     const computedMontoBono =
       modalidadOrigen === 'COMISION_CIERRE'
         ? 0
@@ -599,7 +775,24 @@ export default function CitasManager({
         ? config.bonoVentaPredeterminado || 150
         : config.bonoAlquilerPredeterminado || 80;
 
+    let dupNote = existingCita?.autorizacionDuplicadoMotivo || '';
+    if (duplicateAnalysis.kind === 'EXACT_DUPLICATE' && isAdmin && adminDuplicateOverride) {
+      dupNote = `Autorización admin: ${adminOverrideMotivo.trim()}`;
+    } else if (duplicateAnalysis.kind === 'SAME_OWNER_OTHER_PROPERTY' && confirmDifferentProperty) {
+      dupNote = 'Mismo propietario · inmueble distinto confirmado';
+    } else if (duplicateAnalysis.kind === 'POSSIBLE_DUPLICATE' && confirmDifferentProperty) {
+      dupNote = 'Coincidencia revisada y confirmada';
+    }
+
+    // Preservar motivoCancelacion existente cuando el estado NO es Cancelada: Descartado
+    const finalMotivoCancelacion = isMotivoCancelacionEnabled
+      ? motivoCancelacion.trim()
+      : existingCita
+      ? getEffectiveMotivoCancelacion(existingCita)
+      : motivoCancelacion.trim();
+
     const compiledCita: Cita = {
+      ...(existingCita || {}),
       id: editingId || Math.random().toString(36).substring(2, 11),
       asistenteId: finalAsistenteId,
       asistenteNombre: selectedAsistente.nombreCompleto,
@@ -609,81 +802,255 @@ export default function CitasManager({
       fechaCita,
       horaCita: finalHoraCita,
       clienteNombre: clienteNombre.trim(),
-      clienteCelular: cleanCelular,
+      clienteCelular: clienteCelular.trim(),
       direccionPropiedad: direccionPropiedad.trim(),
       tipoPropiedad: tipoPropiedad || 'Departamento',
       tipoOperacion,
+      codigoInmueble: codigoInmueble.trim(),
+      enlaceAnuncio: enlaceAnuncio.trim(),
       estadoCita: finalEstadoCita,
       estadoCierre: finalEstadoCierre,
       fechaCierre:
         finalEstadoCierre === EstadoCierre.CERRADO || finalEstadoCierre === EstadoCierre.LIQUIDADO
-          ? fechaCierre || getLocalDateString()
-          : '',
+          ? fechaCierre || existingCita?.fechaCierre || getLocalDateString()
+          : existingCita?.fechaCierre || '',
       montoBono: computedMontoBono,
+      motivoCancelacion: finalMotivoCancelacion,
       notas: notas.trim(),
+      intentosContacto: Math.max(0, Number(intentosContacto) || 0),
+      contactoEfectivo,
+      ultimaActividad: new Date().toISOString(),
+      autorizacionDuplicadoMotivo: dupNote,
       fechaLlamada: fechaLlamada.trim(),
       horaLlamada: horaLlamada.trim(),
       fechaNuevaLlamada: finalFechaNuevaLlamada,
       distritoPropiedad: distritoPropiedad.trim(),
     };
 
-    await onSaveCita(compiledCita);
-    setSuccessMsg(
-      editingId ? 'Registro actualizado correctamente.' : 'Nuevo prospecto registrado con éxito.'
-    );
-    resetForm();
-
-    if (setActiveTab) {
-      setTimeout(() => {
-        setActiveTab('citas');
-      }, 1200);
+    setIsSaving(true);
+    try {
+      await onSaveCita(compiledCita);
+      setSuccessMsg(
+        editingId ? 'Registro actualizado correctamente.' : 'Nuevo registro guardado con éxito.'
+      );
+      resetForm();
+      if (setActiveTab) {
+        setTimeout(() => setActiveTab('citas'), 900);
+      }
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo guardar el registro. Verifique su conexión.');
+    } finally {
+      setIsSaving(false);
     }
-
-    setTimeout(() => {
-      setSuccessMsg('');
-    }, 4000);
   };
 
-  const handleDelete = (id: string) => {
-    if (!canDelete) return;
-    onDeleteCita(id);
-    setDeleteConfirmId(null);
-    setSuccessMsg('Registro eliminado correctamente.');
-    setTimeout(() => setSuccessMsg(''), 3000);
+  // Edición rápida en línea de estados (independientes entre sí)
+  const handleInlineEstadoCitaChange = async (cita: Cita, nextEstado: EstadoCita) => {
+    if (!canEdit || inlineSavingId) return;
+    if (!isAdmin && cita.estadoCierre === EstadoCierre.LIQUIDADO) return;
+    setInlineSavingId(cita.id);
+    try {
+      const todayStr = getLocalDateString();
+      const updated: Cita = {
+        ...cita,
+        estadoCita: nextEstado,
+        fechaNuevaLlamada:
+          nextEstado === EstadoCita.REPROGRAMAR
+            ? cita.fechaNuevaLlamada && cita.fechaNuevaLlamada >= todayStr
+              ? cita.fechaNuevaLlamada
+              : todayStr
+            : '',
+        ultimaActividad: new Date().toISOString(),
+      };
+      await onSaveCita(updated);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo actualizar el estado para la cita.');
+    } finally {
+      setInlineSavingId(null);
+    }
   };
+
+  const handleInlineEstadoCaptacionChange = async (cita: Cita, nextEstado: EstadoCierre) => {
+    if (!canEditCierre || inlineSavingId) return;
+    if (!isAdmin && cita.estadoCierre === EstadoCierre.LIQUIDADO) return;
+    setInlineSavingId(cita.id);
+    try {
+      const updated: Cita = {
+        ...cita,
+        estadoCierre: nextEstado,
+        fechaCierre:
+          nextEstado === EstadoCierre.CERRADO
+            ? cita.fechaCierre || getLocalDateString()
+            : cita.fechaCierre || '',
+        ultimaActividad: new Date().toISOString(),
+      };
+      await onSaveCita(updated);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo actualizar el estado de captación.');
+    } finally {
+      setInlineSavingId(null);
+    }
+  };
+
+  const handleConfirmSoftDelete = async () => {
+    if (!softDeleteTarget || !canDelete) return;
+    if (!isAdmin && softDeleteTarget.estadoCierre === EstadoCierre.LIQUIDADO) {
+      setErrorMsg('Un registro ya liquidado en planilla solo puede ser gestionado por el administrador.');
+      setSoftDeleteTarget(null);
+      return;
+    }
+    try {
+      await onSoftDeleteCita(softDeleteTarget, softDeleteMotivo.trim());
+      setSoftDeleteTarget(null);
+      setSoftDeleteMotivo('');
+      setSuccessMsg('Registro enviado a la papelera de recuperación.');
+      setTimeout(() => setSuccessMsg(''), 3500);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo mover el registro a la papelera.');
+    }
+  };
+
+  const handleAttemptRestore = async (cita: Cita) => {
+    if (!isAdmin || !onRestoreCita) return;
+    const dupCheck = analyzeCitaDuplicates(
+      {
+        id: cita.id,
+        clienteCelular: cita.clienteCelular,
+        clienteNombre: cita.clienteNombre,
+        distritoPropiedad: cita.distritoPropiedad || '',
+        direccionPropiedad: cita.direccionPropiedad || '',
+        enlaceAnuncio: cita.enlaceAnuncio,
+        codigoInmueble: cita.codigoInmueble,
+        tipoPropiedad: cita.tipoPropiedad,
+        tipoOperacion: cita.tipoOperacion,
+      },
+      citas
+    );
+    if (dupCheck.kind === 'EXACT_DUPLICATE') {
+      setRestoreWarning({
+        cita,
+        msg: `Ya existe un registro activo coincidente (${dupCheck.matches[0]?.clienteNombre || dupCheck.matches[0]?.clienteCelular}). ¿Desea restaurarlo de todos modos?`,
+      });
+      return;
+    }
+    await onRestoreCita(cita);
+    setSuccessMsg(`Registro de ${cita.clienteNombre || cita.clienteCelular} restaurado correctamente.`);
+    setTimeout(() => setSuccessMsg(''), 3500);
+  };
+
+  const isCitaLinkedToPaidSettlement = (cita: Cita) => {
+    if (cita.estadoCierre === EstadoCierre.LIQUIDADO) return true;
+    return liquidaciones.some(
+      (l) =>
+        (l.estado === 'PAGADO' || (l.finMesPagado || 0) > 0 || (l.quincenaPagada || 0) > 0) &&
+        (l.citasLiquidadasIds || []).includes(cita.id)
+    );
+  };
+
+  // Listas para filtros dinámicos
+  const distritosDisponibles = useMemo(
+    () =>
+      Array.from(new Set(citas.map((c) => c.distritoPropiedad).filter(Boolean) as string[])).sort(
+        (a, b) => a.localeCompare(b)
+      ),
+    [citas]
+  );
+
+  const tiposPropiedadDisponibles = useMemo(
+    () =>
+      Array.from(new Set(citas.map((c) => c.tipoPropiedad).filter(Boolean) as string[])).sort(
+        (a, b) => a.localeCompare(b)
+      ),
+    [citas]
+  );
 
   const hasActiveFilters =
     searchTerm.trim() !== '' ||
     filterAsistente !== 'TODOS' ||
+    filterDistrito !== 'TODOS' ||
+    filterTipoPropiedad !== 'TODOS' ||
+    filterOperacion !== 'TODOS' ||
     filterEstadoCita !== 'TODOS' ||
-    filterEstadoCierre !== 'TODOS';
+    filterEstadoCierre !== 'TODOS' ||
+    filterDateFrom !== '' ||
+    filterDateTo !== '';
 
   const handleClearFilters = () => {
     setSearchTerm('');
     setFilterAsistente('TODOS');
+    setFilterDistrito('TODOS');
+    setFilterTipoPropiedad('TODOS');
+    setFilterOperacion('TODOS');
     setFilterEstadoCita('TODOS');
     setFilterEstadoCierre('TODOS');
+    setFilterDateFrom('');
+    setFilterDateTo('');
+    setCurrentPage(1);
   };
 
-  // Filtrado de registros
-  const filteredCitas = (citas || []).filter((cita) => {
-    if (!cita) return false;
-    const term = (searchTerm || '').trim().toLowerCase();
-    const matchesSearch =
-      !term ||
-      (cita.clienteNombre || '').toLowerCase().includes(term) ||
-      (cita.asistenteNombre || '').toLowerCase().includes(term) ||
-      (cita.direccionPropiedad || '').toLowerCase().includes(term) ||
-      (cita.distritoPropiedad || '').toLowerCase().includes(term) ||
-      (cita.clienteCelular || '').includes(term);
+  const filteredCitas = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return (citas || []).filter((cita) => {
+      if (!cita || cita.eliminado) return false;
+      if (term) {
+        const motivo = getEffectiveMotivoCancelacion(cita).toLowerCase();
+        const match =
+          (cita.clienteNombre || '').toLowerCase().includes(term) ||
+          (cita.asistenteNombre || '').toLowerCase().includes(term) ||
+          (cita.direccionPropiedad || '').toLowerCase().includes(term) ||
+          (cita.distritoPropiedad || '').toLowerCase().includes(term) ||
+          (cita.clienteCelular || '').toLowerCase().includes(term) ||
+          (cita.codigoInmueble || '').toLowerCase().includes(term) ||
+          (cita.notas || '').toLowerCase().includes(term) ||
+          motivo.includes(term);
+        if (!match) return false;
+      }
 
-    const matchesAsistente = filterAsistente === 'TODOS' || cita.asistenteId === filterAsistente;
-    const matchesEstadoCita = filterEstadoCita === 'TODOS' || cita.estadoCita === filterEstadoCita;
-    const matchesEstadoCierre =
-      filterEstadoCierre === 'TODOS' || cita.estadoCierre === filterEstadoCierre;
+      if (filterAsistente !== 'TODOS' && cita.asistenteId !== filterAsistente) return false;
+      if (filterDistrito !== 'TODOS' && cita.distritoPropiedad !== filterDistrito) return false;
+      if (filterTipoPropiedad !== 'TODOS' && cita.tipoPropiedad !== filterTipoPropiedad) return false;
+      if (filterOperacion !== 'TODOS' && cita.tipoOperacion !== filterOperacion) return false;
+      if (filterEstadoCita !== 'TODOS' && cita.estadoCita !== filterEstadoCita) return false;
+      if (filterEstadoCierre !== 'TODOS') {
+        if (filterEstadoCierre === EstadoCierre.CERRADO) {
+          if (cita.estadoCierre !== EstadoCierre.CERRADO && cita.estadoCierre !== EstadoCierre.LIQUIDADO) {
+            return false;
+          }
+        } else if (cita.estadoCierre !== filterEstadoCierre) {
+          return false;
+        }
+      }
 
-    return matchesSearch && matchesAsistente && matchesEstadoCita && matchesEstadoCierre;
-  });
+      if (filterDateFrom || filterDateTo) {
+        const refDate =
+          filterDateField === 'registro'
+            ? cita.fechaLlamada || ''
+            : filterDateField === 'cita'
+            ? cita.fechaCita || ''
+            : filterDateField === 'seguimiento'
+            ? cita.fechaNuevaLlamada || ''
+            : cita.fechaCierre || '';
+        if (!refDate) return false;
+        if (filterDateFrom && refDate < filterDateFrom) return false;
+        if (filterDateTo && refDate > filterDateTo) return false;
+      }
+
+      return true;
+    });
+  }, [
+    citas,
+    searchTerm,
+    filterAsistente,
+    filterDistrito,
+    filterTipoPropiedad,
+    filterOperacion,
+    filterEstadoCita,
+    filterEstadoCierre,
+    filterDateField,
+    filterDateFrom,
+    filterDateTo,
+  ]);
 
   const isReprogramadaAlert = (cita: Cita) => {
     if (cita.estadoCita !== EstadoCita.REPROGRAMAR) return false;
@@ -691,29 +1058,76 @@ export default function CitasManager({
     return !cita.fechaNuevaLlamada || cita.fechaNuevaLlamada <= todayStr;
   };
 
-  const sortedCitas = React.useMemo(() => {
+  const sortedCitas = useMemo(() => {
     return [...filteredCitas].sort((a, b) => {
-      const alertA = isReprogramadaAlert(a) ? 1 : 0;
-      const alertB = isReprogramadaAlert(b) ? 1 : 0;
-      if (alertA !== alertB) {
-        return alertB - alertA;
+      if (sortBy === 'urgente') {
+        const alertA = isReprogramadaAlert(a) ? 1 : 0;
+        const alertB = isReprogramadaAlert(b) ? 1 : 0;
+        if (alertA !== alertB) return alertB - alertA;
+      }
+      if (sortBy === 'fechaCita') {
+        const da = a.fechaCita || '0000-00-00';
+        const db = b.fechaCita || '0000-00-00';
+        if (da !== db) return db.localeCompare(da);
+      }
+      if (sortBy === 'propietario') {
+        return (a.clienteNombre || 'zzz').localeCompare(b.clienteNombre || 'zzz');
       }
       const dateA = a.fechaLlamada || '';
       const dateB = b.fechaLlamada || '';
-      if (dateA !== dateB) {
-        return dateB.localeCompare(dateA);
-      }
+      if (dateA !== dateB) return dateB.localeCompare(dateA);
       return b.id.localeCompare(a.id);
     });
-  }, [filteredCitas]);
+  }, [filteredCitas, sortBy]);
 
-  // Totales separados: bonos generados (cerrados/liquidados) vs bonos estimados (activos sin cierre)
-  const summaryBonos = React.useMemo(() => {
+  // Paginación segura
+  const totalPages = Math.max(1, Math.ceil(sortedCitas.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedCitas = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return sortedCitas.slice(start, start + pageSize);
+  }, [sortedCitas, safePage, pageSize]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchTerm,
+    filterAsistente,
+    filterDistrito,
+    filterTipoPropiedad,
+    filterOperacion,
+    filterEstadoCita,
+    filterEstadoCierre,
+    filterDateField,
+    filterDateFrom,
+    filterDateTo,
+    pageSize,
+  ]);
+
+  // Papelera filtrada
+  const filteredDeletedCitas = useMemo(() => {
+    const q = papeleraSearch.trim().toLowerCase();
+    return [...deletedCitas]
+      .sort((a, b) => (b.eliminadoEn || '').localeCompare(a.eliminadoEn || ''))
+      .filter((c) => {
+        if (!q) return true;
+        return (
+          (c.clienteNombre || '').toLowerCase().includes(q) ||
+          (c.clienteCelular || '').toLowerCase().includes(q) ||
+          (c.distritoPropiedad || '').toLowerCase().includes(q) ||
+          (c.asistenteNombre || '').toLowerCase().includes(q) ||
+          (c.motivoEliminacion || '').toLowerCase().includes(q)
+        );
+      });
+  }, [deletedCitas, papeleraSearch]);
+
+  const summaryBonos = useMemo(() => {
     let generadosPendientes = 0;
     let generadosLiquidados = 0;
     let estimados = 0;
 
     filteredCitas.forEach((c) => {
+      if (c.modalidadOrigen === 'COMISION_CIERRE') return;
       const monto = Number(c.montoBono || 0);
       if (c.estadoCierre === EstadoCierre.CERRADO) {
         generadosPendientes += monto;
@@ -740,17 +1154,360 @@ export default function CitasManager({
       ? asistentes.find((a) => a.id === asistenteId)
       : null;
 
+  const editingOriginalCita = editingId ? citas.find((c) => c.id === editingId) : undefined;
+
+  // Controles de configuración de columnas
+  const toggleColumnVisibility = (id: ColumnId) => {
+    setColumnsConfig((prev) =>
+      prev.map((col) => (col.id === id ? { ...col, visible: !col.visible } : col))
+    );
+  };
+
+  const moveColumn = (id: ColumnId, dir: -1 | 1) => {
+    setColumnsConfig((prev) => {
+      const idx = prev.findIndex((c) => c.id === id);
+      const target = idx + dir;
+      if (idx < 0 || target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
+  };
+
+  const cycleColumnWidth = (id: ColumnId, width: ColumnWidthPreset) => {
+    setColumnsConfig((prev) =>
+      prev.map((col) => (col.id === id ? { ...col, width } : col))
+    );
+  };
+
+  const handleExportExcel = async (mode: 'filtrados' | 'todos') => {
+    setExportMenuOpen(false);
+    const dataset = mode === 'filtrados' ? sortedCitas : citas.filter((c) => !c.eliminado);
+    const scopeParts: string[] = [];
+    if (mode === 'todos') {
+      scopeParts.push('Todos los registros autorizados');
+    } else {
+      if (filterAsistente !== 'TODOS') {
+        const asName = asistentes.find((a) => a.id === filterAsistente)?.nombreCompleto || filterAsistente;
+        scopeParts.push(`Asistente: ${asName}`);
+      }
+      if (filterDistrito !== 'TODOS') scopeParts.push(`Distrito: ${filterDistrito}`);
+      if (filterOperacion !== 'TODOS') scopeParts.push(`Operación: ${filterOperacion}`);
+      if (filterEstadoCita !== 'TODOS') scopeParts.push(`Cita: ${getEstadoCitaLabel(filterEstadoCita)}`);
+      if (filterEstadoCierre !== 'TODOS') scopeParts.push(`Captación: ${getEstadoCaptacionLabel(filterEstadoCierre)}`);
+      if (filterDateFrom || filterDateTo) {
+        scopeParts.push(`Fecha (${filterDateField}): ${filterDateFrom || '...'} a ${filterDateTo || '...'}`);
+      }
+      if (scopeParts.length === 0) scopeParts.push('Vista actual');
+    }
+
+    await exportProspectosToExcel(dataset, {
+      scopeLabel: scopeParts.join(' · '),
+      includeFinancials: isAdmin,
+      userLabel: currentUserName,
+      empresa: config.nombreEmpresa,
+      ruc: config.rucEmpresa,
+    });
+  };
+
+  const renderCell = (cita: Cita, col: ColumnPref) => {
+    const alertActive = isReprogramadaAlert(cita);
+    const isGenerated =
+      cita.estadoCierre === EstadoCierre.CERRADO || cita.estadoCierre === EstadoCierre.LIQUIDADO;
+    const isDiscarded =
+      cita.estadoCierre === EstadoCierre.DESCARTADO || cita.estadoCita === EstadoCita.CANCELADA;
+    const rowModalidad: ModalidadColaborador =
+      cita.modalidadOrigen ||
+      getEffectiveModalidad(asistentes.find((a) => a.id === cita.asistenteId));
+    const isCommercialRow = rowModalidad === 'COMISION_CIERRE';
+    const motivo = getEffectiveMotivoCancelacion(cita);
+    const obs = cita.notas && cita.notas.trim() !== motivo ? cita.notas.trim() : '';
+
+    switch (col.id) {
+      case 'asistente':
+        return (
+          <div>
+            <span className="font-bold text-white text-xs block truncate" title={cita.asistenteNombre}>
+              {cita.asistenteNombre}
+            </span>
+            {isAdmin && (
+              <span
+                className={`inline-flex mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                  isCommercialRow
+                    ? 'bg-emerald-950/50 text-emerald-300 border-emerald-500/35'
+                    : 'bg-sky-950/40 text-sky-300 border-sky-500/30'
+                }`}
+              >
+                {getModalidadShortLabel(rowModalidad)}
+              </span>
+            )}
+          </div>
+        );
+      case 'fechaRegistro':
+        return (
+          <div className="tabular-nums text-xs">
+            <span className="text-slate-200 font-bold block">
+              {formatToDDMMYYYY(cita.fechaLlamada)}
+            </span>
+            {cita.horaLlamada && <span className="text-slate-400 text-[11px]">{cita.horaLlamada}</span>}
+          </div>
+        );
+      case 'propietario':
+        return (
+          <div>
+            <span
+              className={`text-xs block truncate ${
+                cita.clienteNombre ? 'font-bold text-white' : 'text-slate-500 italic'
+              }`}
+              title={cita.clienteNombre || 'Sin nombre'}
+            >
+              {cita.clienteNombre || 'Sin nombre'}
+            </span>
+            {alertActive && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-amber-500/20 text-amber-300 text-[10px] font-bold rounded border border-amber-500/40 mt-0.5">
+                <Phone className="w-2.5 h-2.5" />
+                Llamar hoy
+              </span>
+            )}
+          </div>
+        );
+      case 'telefono':
+        return <span className="text-xs text-slate-200 tabular-nums font-mono">{cita.clienteCelular}</span>;
+      case 'distrito':
+        return cita.distritoPropiedad ? (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-950/50 text-emerald-300 text-xs font-bold rounded border border-emerald-500/30 truncate max-w-full">
+            <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+            <span className="truncate">{cita.distritoPropiedad}</span>
+          </span>
+        ) : (
+          <span className="text-xs text-slate-500 italic">Sin distrito</span>
+        );
+      case 'direccion':
+        return (
+          <div className="min-w-0">
+            <span
+              className={`text-xs block truncate ${
+                cita.direccionPropiedad ? 'text-slate-200' : 'text-slate-500 italic'
+              }`}
+              title={cita.direccionPropiedad || 'Sin dirección'}
+            >
+              {cita.direccionPropiedad || 'Sin dirección'}
+            </span>
+            {cita.enlaceAnuncio && (
+              <a
+                href={cita.enlaceAnuncio.startsWith('http') ? cita.enlaceAnuncio : `https://${cita.enlaceAnuncio}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 mt-0.5"
+              >
+                <Link2 className="w-3 h-3" />
+                Ver anuncio
+              </a>
+            )}
+          </div>
+        );
+      case 'inmueble':
+        return (
+          <div className="text-xs">
+            <span className="text-slate-200 block truncate">{cita.tipoPropiedad || '--'}</span>
+            {cita.codigoInmueble && (
+              <span className="text-[11px] text-sky-300 font-mono">{cita.codigoInmueble}</span>
+            )}
+          </div>
+        );
+      case 'operacion':
+        return (
+          <span
+            className={`inline-flex px-2 py-0.5 rounded text-[11px] font-bold border ${
+              cita.tipoOperacion === TipoOperacionCita.VENTA
+                ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
+                : 'bg-purple-500/15 text-purple-300 border-purple-500/35'
+            }`}
+          >
+            {cita.tipoOperacion}
+          </span>
+        );
+      case 'citaProgramada':
+        return (
+          <div className="tabular-nums text-xs">
+            {cita.fechaCita ? (
+              <>
+                <span className="text-white font-bold block">{formatToDDMMYYYY(cita.fechaCita)}</span>
+                {cita.horaCita && <span className="text-slate-400 text-[11px]">{cita.horaCita}</span>}
+              </>
+            ) : (
+              <span className="text-slate-500 italic">Sin programar</span>
+            )}
+          </div>
+        );
+      case 'seguimiento':
+        return cita.estadoCita === EstadoCita.REPROGRAMAR && cita.fechaNuevaLlamada ? (
+          <span
+            className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold tabular-nums border ${
+              alertActive
+                ? 'bg-amber-900/80 text-amber-200 border-amber-400'
+                : 'bg-amber-950/60 text-amber-300 border-amber-500/35'
+            }`}
+          >
+            {formatToDDMMYYYY(cita.fechaNuevaLlamada)}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-500">—</span>
+        );
+      case 'contacto':
+        return (
+          <div className="text-xs tabular-nums">
+            <span className="text-slate-200 block">
+              {typeof cita.intentosContacto === 'number' ? `${cita.intentosContacto} intento(s)` : 'Sin dato'}
+            </span>
+            {cita.contactoEfectivo === true && (
+              <span className="text-[11px] text-emerald-400 font-bold">Efectivo</span>
+            )}
+          </div>
+        );
+      case 'estadoCita':
+        return canEdit && (isAdmin || cita.estadoCierre !== EstadoCierre.LIQUIDADO) ? (
+          <select
+            aria-label={`Estado para la cita de ${cita.clienteNombre || cita.clienteCelular}`}
+            value={cita.estadoCita}
+            disabled={inlineSavingId === cita.id}
+            onChange={(e) => handleInlineEstadoCitaChange(cita, e.target.value as EstadoCita)}
+            className={`text-xs rounded px-2 py-1 cursor-pointer focus:outline-none bg-[#0B1120] border transition-colors max-w-full ${getEstadoCitaBadge(
+              cita.estadoCita
+            )}`}
+          >
+            {ESTADO_CITA_OPCIONES.map((opt) => (
+              <option key={opt.value} value={opt.value} className="bg-[#0B1120] text-white">
+                {opt.shortLabel}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span
+            className={`inline-flex px-2 py-0.5 rounded text-xs font-bold ${getEstadoCitaBadge(
+              cita.estadoCita
+            )}`}
+          >
+            {getEstadoCitaLabel(cita.estadoCita)}
+          </span>
+        );
+      case 'estadoCaptacion': {
+        const isLiquidado = cita.estadoCierre === EstadoCierre.LIQUIDADO;
+        const canInlineCap = canEditCierre && (isAdmin || !isLiquidado);
+        return canInlineCap ? (
+          <div className="space-y-1">
+            <select
+              aria-label={`Estado de captación de ${cita.clienteNombre || cita.clienteCelular}`}
+              value={isLiquidado ? EstadoCierre.CERRADO : cita.estadoCierre}
+              disabled={inlineSavingId === cita.id}
+              onChange={(e) =>
+                handleInlineEstadoCaptacionChange(cita, e.target.value as EstadoCierre)
+              }
+              className={`text-xs rounded px-2 py-1 cursor-pointer focus:outline-none bg-[#0B1120] border transition-colors max-w-full ${getEstadoCaptacionBadge(
+                cita.estadoCierre
+              )}`}
+            >
+              {ESTADO_CAPTACION_OPCIONES.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-[#0B1120] text-white">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {isLiquidado && (
+              <span className="block text-[10px] text-blue-300 font-bold">
+                Liquidado en planilla
+              </span>
+            )}
+          </div>
+        ) : (
+          <span
+            className={`inline-flex px-2 py-0.5 rounded text-xs ${getEstadoCaptacionBadge(
+              cita.estadoCierre
+            )}`}
+          >
+            {getEstadoCaptacionLabel(cita.estadoCierre)}
+          </span>
+        );
+      }
+      case 'fechaCierre':
+        return cita.fechaCierre ? (
+          <span className="text-xs text-emerald-300 font-bold tabular-nums">
+            {formatToDDMMYYYY(cita.fechaCierre)}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-500">—</span>
+        );
+      case 'motivoCancelacion':
+        return motivo ? (
+          <span
+            className="inline-flex items-center px-2 py-0.5 rounded bg-[#0B1120] text-slate-200 text-xs border border-[#2A3B5C] truncate max-w-full"
+            title={motivo}
+          >
+            {motivo}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-500">—</span>
+        );
+      case 'observaciones':
+        return obs ? (
+          <span className="text-xs text-slate-300 block truncate" title={obs}>
+            {obs}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-500">—</span>
+        );
+      case 'bono':
+        if (isCommercialRow) {
+          return (
+            <span className="inline-flex px-2 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+              Comisión
+            </span>
+          );
+        }
+        return (
+          <div className="tabular-nums">
+            <span
+              className={`text-xs font-bold block ${
+                isGenerated
+                  ? 'text-emerald-400'
+                  : isDiscarded
+                  ? 'text-slate-500 line-through'
+                  : 'text-sky-300'
+              }`}
+            >
+              {formatPEN(cita.montoBono)}
+            </span>
+            <span className="text-[10px] text-slate-400">
+              {isGenerated ? 'Generado' : isDiscarded ? 'No aplica' : 'Estimado'}
+            </span>
+          </div>
+        );
+      default:
+        return null;
+    }
+  };
+
   return (
-    <div className="space-y-6" id="citas_manager_root">
-      {/* Mensajes de estado */}
+    <div className="space-y-5" id="citas_manager_root">
+      {/* Alertas de operación */}
       {errorMsg && (
         <div
-          className="p-4 bg-rose-950/40 border border-rose-500/40 rounded-xl flex items-start gap-2.5 text-rose-200 animate-fade-in"
+          className="p-4 bg-rose-950/40 border border-rose-500/40 rounded-xl flex items-start justify-between gap-3 text-rose-200 animate-fade-in"
           id="error_alert"
           role="alert"
         >
-          <AlertCircle className="w-5 h-5 shrink-0 text-rose-400 mt-0.5" />
-          <div className="text-sm font-bold">{errorMsg}</div>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 shrink-0 text-rose-400 mt-0.5" />
+            <div className="text-sm font-bold">{errorMsg}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMsg('')}
+            className="text-rose-300 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -765,8 +1522,8 @@ export default function CitasManager({
       )}
 
       {activeTab === 'registrar' ? (
-        /* FORMULARIO ORGANIZADO EN 4 BLOQUES */
-        <div className="max-w-3xl mx-auto w-full space-y-6">
+        /* FORMULARIO REORGANIZADO EN 5 BLOQUES LÓGICOS */
+        <div className="max-w-4xl mx-auto w-full space-y-6">
           <div
             className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-xl overflow-hidden"
             id="cita_form_container"
@@ -775,10 +1532,10 @@ export default function CitasManager({
               <div>
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
                   <Calendar className="w-5 h-5 text-sky-400" />
-                  {editingId ? 'Editar registro de prospecto' : 'Nuevo registro de prospecto'}
+                  {editingId ? 'Editar registro de prospecto' : 'Nuevo registro'}
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Complete los bloques en orden. El sistema valida duplicados de celular automáticamente.
+                  Complete los bloques en orden. Se admiten múltiples inmuebles de un mismo propietario diferenciando dirección o distrito.
                 </p>
               </div>
               {editingId && (
@@ -792,34 +1549,32 @@ export default function CitasManager({
               )}
             </div>
 
-            <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-6">
-              {/* Aviso claro si no existen colaboradores activos */}
+            <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5">
               {activeAsistentes.length === 0 && (
                 <div className="p-4 bg-amber-950/30 border border-amber-500/40 rounded-xl flex items-start gap-3 text-amber-200">
                   <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                   <div className="text-xs sm:text-sm space-y-1">
                     <p className="font-bold">No hay colaboradores activos disponibles</p>
                     <p className="text-amber-200/80">
-                      {userRole === 'admin'
-                        ? 'Para asignar un nuevo prospecto, registre o reactive al menos un colaborador en el módulo Recursos Humanos.'
-                        : 'Solicite al administrador que registre o active un colaborador en Recursos Humanos para poder guardar nuevos prospectos.'}
+                      {isAdmin
+                        ? 'Registre o reactive al menos un colaborador en Recursos Humanos antes de guardar.'
+                        : 'Solicite al administrador que active su ficha de colaborador en Recursos Humanos.'}
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* BLOQUE 1: Datos del contacto */}
+              {/* BLOQUE 1: Datos del propietario y contacto */}
               <section className="p-4 sm:p-5 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-4">
                 <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2.5">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <User className="w-4 h-4 text-sky-400" />
-                    1. Datos del contacto
+                    1. Datos del propietario y contacto
                   </h3>
                   <span className="text-xs text-slate-400">Responsable y propietario</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Colaborador */}
                   <div className="sm:col-span-2">
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="select_asistente" className="text-xs font-bold text-slate-300">
@@ -848,7 +1603,6 @@ export default function CitasManager({
                     </select>
                   </div>
 
-                  {/* Celular */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="input_cliente_celular" className="text-xs font-bold text-slate-300">
@@ -867,26 +1621,21 @@ export default function CitasManager({
                         value={clienteCelular}
                         onChange={(e) => setClienteCelular(e.target.value)}
                         className={`block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border rounded-lg focus:outline-none text-white tabular-nums transition-colors ${
-                          isCelularRepetido
+                          isBlockedByCrossAssistant || duplicateAnalysis.kind === 'EXACT_DUPLICATE'
                             ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-950/20'
+                            : duplicateAnalysis.kind !== 'NONE'
+                            ? 'border-amber-500/70 bg-amber-950/15'
                             : 'border-[#2A3B5C] focus:border-sky-400'
                         }`}
                       />
                     </div>
-                    {checkingGlobalPhone && !isCelularRepetido && (
+                    {globalPhoneCheck.checking && (
                       <p className="mt-1.5 text-[11px] text-slate-400">
-                        Verificando disponibilidad del número...
+                        Verificando coincidencia en el sistema...
                       </p>
-                    )}
-                    {isCelularRepetido && (
-                      <div className="mt-2 p-2.5 bg-rose-950/40 border border-rose-500/40 rounded-lg text-rose-200 text-xs flex items-start gap-2">
-                        <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                        <span>{NEUTRAL_DUPLICATE_PHONE_MSG}</span>
-                      </div>
                     )}
                   </div>
 
-                  {/* Nombre del propietario */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="input_cliente_nombre" className="text-xs font-bold text-slate-300">
@@ -904,26 +1653,135 @@ export default function CitasManager({
                         placeholder="Ej. María Torres"
                         value={clienteNombre}
                         onChange={(e) => setClienteNombre(capitalizeWords(e.target.value))}
-                        disabled={isCelularRepetido}
-                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed capitalize"
+                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white capitalize"
                       />
                     </div>
                   </div>
                 </div>
+
+                {/* Alertas de duplicados y multi-inmueble (Sección 7) */}
+                {isBlockedByCrossAssistant && (
+                  <div className="p-3 bg-rose-950/40 border border-rose-500/40 rounded-lg text-rose-200 text-xs flex items-start gap-2">
+                    <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Teléfono ya asignado a otro colaborador</p>
+                      <p className="text-rose-200/80 mt-0.5">
+                        Este número ya figura en el sistema bajo gestión de otro asistente. Solicite revisión del administrador para evitar duplicidad de gestiones.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {duplicateAnalysis.kind !== 'NONE' && (
+                  <div
+                    className={`p-3.5 rounded-xl border text-xs space-y-2.5 ${
+                      duplicateAnalysis.kind === 'EXACT_DUPLICATE'
+                        ? 'bg-rose-950/35 border-rose-500/45 text-rose-100'
+                        : 'bg-amber-950/35 border-amber-500/45 text-amber-100'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          duplicateAnalysis.kind === 'EXACT_DUPLICATE'
+                            ? 'text-rose-400'
+                            : 'text-amber-400'
+                        }`}
+                      />
+                      <div className="space-y-1">
+                        <p className="font-bold">
+                          {duplicateAnalysis.kind === 'EXACT_DUPLICATE'
+                            ? 'Posible registro duplicado (mismo propietario e inmueble)'
+                            : duplicateAnalysis.kind === 'SAME_OWNER_OTHER_PROPERTY'
+                            ? 'Propietario existente con otro inmueble'
+                            : 'Coincidencia parcial detectada'}
+                        </p>
+                        <p className="opacity-90">{duplicateAnalysis.summary}</p>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#0B1120]/80 border border-[#1E2D4A] rounded-lg p-2.5 space-y-1.5">
+                      <p className="text-[11px] font-bold text-slate-300">
+                        Registro(s) coincidente(s) en su alcance:
+                      </p>
+                      {duplicateAnalysis.matches.slice(0, 3).map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 border-t border-[#1E2D4A] pt-1.5 first:border-t-0 first:pt-0"
+                        >
+                          <span>
+                            <strong className="text-white">{m.clienteNombre || 'Sin nombre'}</strong> ·{' '}
+                            {m.clienteCelular} · {m.distritoPropiedad || 'Sin distrito'}{' '}
+                            {m.direccionPropiedad ? `(${m.direccionPropiedad})` : '(Sin dirección)'} ·{' '}
+                            <span className="text-sky-300">{m.asistenteNombre}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setViewingCita(m);
+                              setViewModalTab('detalle');
+                            }}
+                            className="text-sky-400 hover:underline font-bold cursor-pointer"
+                          >
+                            Ver existente
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {duplicateAnalysis.kind === 'EXACT_DUPLICATE' ? (
+                      isAdmin ? (
+                        <div className="space-y-2 pt-1">
+                          <label className="flex items-center gap-2 cursor-pointer font-bold text-rose-200">
+                            <input
+                              type="checkbox"
+                              checked={adminDuplicateOverride}
+                              onChange={(e) => setAdminDuplicateOverride(e.target.checked)}
+                              className="rounded accent-rose-500"
+                            />
+                            Autorizar registro excepcionalmente como Administrador
+                          </label>
+                          {adminDuplicateOverride && (
+                            <input
+                              type="text"
+                              placeholder="Indique el motivo de la autorización (obligatorio)..."
+                              value={adminOverrideMotivo}
+                              onChange={(e) => setAdminOverrideMotivo(e.target.value)}
+                              className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-rose-500/40 rounded-lg text-white focus:outline-none focus:border-rose-400"
+                            />
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-rose-300">
+                          Para registrar una segunda propiedad del mismo propietario, especifique una dirección o distrito diferente en el Bloque 2.
+                        </p>
+                      )
+                    ) : (
+                      <label className="flex items-center gap-2 cursor-pointer font-bold text-amber-200 pt-1">
+                        <input
+                          type="checkbox"
+                          checked={confirmDifferentProperty}
+                          onChange={(e) => setConfirmDifferentProperty(e.target.checked)}
+                          className="rounded accent-amber-500"
+                        />
+                        Confirmo que corresponde a un inmueble distinto y deseo guardar este registro
+                      </label>
+                    )}
+                  </div>
+                )}
               </section>
 
-              {/* BLOQUE 2: Información del inmueble */}
+              {/* BLOQUE 2: Datos del inmueble */}
               <section className="p-4 sm:p-5 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-4">
                 <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2.5">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-sky-400" />
-                    2. Información del inmueble
+                    2. Datos del inmueble
                   </h3>
-                  <span className="text-xs text-slate-400">Ubicación y tipo</span>
+                  <span className="text-xs text-slate-400">Ubicación, tipo y referencia</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Distrito */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="input_distrito" className="text-xs font-bold text-slate-300">
@@ -944,12 +1802,11 @@ export default function CitasManager({
                           setDistritoPropiedad(capitalizeWords(e.target.value));
                           setShowDistritos(true);
                         }}
-                        onFocus={() => !isCelularRepetido && setShowDistritos(true)}
+                        onFocus={() => setShowDistritos(true)}
                         onBlur={() => setTimeout(() => setShowDistritos(false), 200)}
-                        disabled={isCelularRepetido}
-                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed capitalize"
+                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white capitalize"
                       />
-                      {!isCelularRepetido && showDistritos && distritoPropiedad.trim() && (
+                      {showDistritos && distritoPropiedad.trim() && (
                         <div className="absolute z-30 w-full bg-[#0B1120] border border-[#2A3B5C] rounded-lg shadow-xl max-h-48 overflow-y-auto mt-1 divide-y divide-[#1E2D4A]">
                           {DISTRITOS_LIMA_CALLAO_PROVINCIAS.filter((d) =>
                             d.toLowerCase().includes(distritoPropiedad.toLowerCase())
@@ -981,7 +1838,6 @@ export default function CitasManager({
                     </div>
                   </div>
 
-                  {/* Tipo de inmueble */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="select_tipo_propiedad" className="text-xs font-bold text-slate-300">
@@ -993,8 +1849,7 @@ export default function CitasManager({
                       id="select_tipo_propiedad"
                       value={tipoPropiedad}
                       onChange={(e) => setTipoPropiedad(e.target.value)}
-                      disabled={isCelularRepetido}
-                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
                     >
                       <option value="">Por definir (Departamento)</option>
                       <option value="Departamento">Departamento</option>
@@ -1006,7 +1861,6 @@ export default function CitasManager({
                     </select>
                   </div>
 
-                  {/* Dirección */}
                   <div className="sm:col-span-2">
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="input_direccion" className="text-xs font-bold text-slate-300">
@@ -1021,27 +1875,24 @@ export default function CitasManager({
                       <input
                         type="text"
                         id="input_direccion"
-                        placeholder="Ej. Av. Manuel Olguín 325"
+                        placeholder="Ej. Av. Manuel Olguín 325, Dpto. 402"
                         value={direccionPropiedad}
                         onChange={(e) => setDireccionPropiedad(capitalizeWords(e.target.value))}
-                        disabled={isCelularRepetido}
-                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed capitalize"
+                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white capitalize"
                       />
                     </div>
                   </div>
 
-                  {/* Operación */}
-                  <div className="sm:col-span-2">
+                  <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <span className="text-xs font-bold text-slate-300">Tipo de operación</span>
                       <FieldTag kind="obligatorio" />
                     </div>
-                    <div className="flex bg-[#111A2E] p-1 rounded-lg border border-[#2A3B5C] max-w-xs">
+                    <div className="flex bg-[#111A2E] p-1 rounded-lg border border-[#2A3B5C]">
                       <button
                         type="button"
-                        onClick={() => !isCelularRepetido && handleOperationTypeChange(TipoOperacionCita.VENTA)}
-                        disabled={isCelularRepetido}
-                        className={`flex-1 py-2 text-sm font-bold rounded-md cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                        onClick={() => handleOperationTypeChange(TipoOperacionCita.VENTA)}
+                        className={`flex-1 py-2 text-sm font-bold rounded-md cursor-pointer transition-colors ${
                           tipoOperacion === TipoOperacionCita.VENTA
                             ? 'bg-[#004CE6] text-white'
                             : 'text-slate-400 hover:text-white'
@@ -1051,11 +1902,8 @@ export default function CitasManager({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          !isCelularRepetido && handleOperationTypeChange(TipoOperacionCita.ALQUILER)
-                        }
-                        disabled={isCelularRepetido}
-                        className={`flex-1 py-2 text-sm font-bold rounded-md cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                        onClick={() => handleOperationTypeChange(TipoOperacionCita.ALQUILER)}
+                        className={`flex-1 py-2 text-sm font-bold rounded-md cursor-pointer transition-colors ${
                           tipoOperacion === TipoOperacionCita.ALQUILER
                             ? 'bg-[#004CE6] text-white'
                             : 'text-slate-400 hover:text-white'
@@ -1065,21 +1913,64 @@ export default function CitasManager({
                       </button>
                     </div>
                   </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="input_codigo_inmueble" className="text-xs font-bold text-slate-300">
+                        Código o referencia de inmueble
+                      </label>
+                      <FieldTag kind="opcional" />
+                    </div>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400">
+                        <Hash className="w-4 h-4" />
+                      </span>
+                      <input
+                        type="text"
+                        id="input_codigo_inmueble"
+                        placeholder="Ej. RMX-2026-014"
+                        value={codigoInmueble}
+                        onChange={(e) => setCodigoInmueble(e.target.value)}
+                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="input_enlace_anuncio" className="text-xs font-bold text-slate-300">
+                        Enlace del anuncio (portal / aviso)
+                      </label>
+                      <FieldTag kind="opcional" />
+                    </div>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400">
+                        <Link2 className="w-4 h-4" />
+                      </span>
+                      <input
+                        type="text"
+                        id="input_enlace_anuncio"
+                        placeholder="https://urbania.pe/... o enlace de referencia"
+                        value={enlaceAnuncio}
+                        onChange={(e) => setEnlaceAnuncio(e.target.value)}
+                        className="block w-full pl-9 pr-3 py-2.5 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                      />
+                    </div>
+                  </div>
                 </div>
               </section>
 
-              {/* BLOQUE 3: Seguimiento y cita */}
+              {/* BLOQUE 3: Información de prospección y cita */}
               <section className="p-4 sm:p-5 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-4">
                 <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2.5">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-sky-400" />
-                    3. Seguimiento y cita
+                    3. Información de prospección y cita
                   </h3>
-                  <span className="text-xs text-slate-400">Agenda y motivo</span>
+                  <span className="text-xs text-slate-400">Gestión de contacto y agenda</span>
                 </div>
 
-                {/* Registro automático */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="input_fecha_llamada" className="text-xs font-bold text-slate-300">
@@ -1110,10 +2001,89 @@ export default function CitasManager({
                       className="block w-full py-2.5 px-3 text-sm bg-[#111A2E]/60 border border-[#1E2D4A] rounded-lg text-slate-400 cursor-not-allowed tabular-nums"
                     />
                   </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="input_intentos_contacto" className="text-xs font-bold text-slate-300">
+                        Intentos de contacto
+                      </label>
+                      <FieldTag kind="opcional" />
+                    </div>
+                    <input
+                      type="number"
+                      id="input_intentos_contacto"
+                      min={0}
+                      max={99}
+                      value={intentosContacto}
+                      onChange={(e) => setIntentosContacto(Math.max(0, Number(e.target.value) || 0))}
+                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white tabular-nums"
+                    />
+                  </div>
+                  <div className="flex flex-col justify-end">
+                    <label className="flex items-center gap-2.5 p-2.5 bg-[#111A2E] border border-[#2A3B5C] rounded-lg cursor-pointer text-xs font-bold text-slate-200 hover:border-sky-500/50">
+                      <input
+                        type="checkbox"
+                        checked={contactoEfectivo}
+                        onChange={(e) => setContactoEfectivo(e.target.checked)}
+                        className="rounded accent-emerald-500 w-4 h-4"
+                      />
+                      Contacto efectivo logrado
+                    </label>
+                  </div>
                 </div>
 
-                {/* Fecha y hora de visita */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="select_estado_cita" className="text-xs font-bold text-slate-300">
+                        Estado para la cita
+                      </label>
+                      <FieldTag kind="obligatorio" />
+                    </div>
+                    <select
+                      id="select_estado_cita"
+                      value={estadoCita}
+                      onChange={(e) => {
+                        const val = e.target.value as EstadoCita;
+                        setEstadoCita(val);
+                        if (val === EstadoCita.REPROGRAMAR) {
+                          const todayStr = getLocalDateString();
+                          if (!fechaNuevaLlamada || fechaNuevaLlamada < todayStr) {
+                            setFechaNuevaLlamada(todayStr);
+                          }
+                        }
+                      }}
+                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                    >
+                      {ESTADO_CITA_OPCIONES.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {estadoCita === EstadoCita.REPROGRAMAR && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label
+                          htmlFor="input_fecha_nueva_llamada"
+                          className="text-xs font-bold text-amber-300 flex items-center gap-1"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-amber-400" />
+                          Fecha próxima llamada
+                        </label>
+                        <FieldTag kind="obligatorio" />
+                      </div>
+                      <input
+                        type="date"
+                        id="input_fecha_nueva_llamada"
+                        value={fechaNuevaLlamada}
+                        onChange={(e) => setFechaNuevaLlamada(e.target.value)}
+                        className="block w-full py-2.5 px-3 text-sm bg-amber-950/30 border border-amber-500/40 rounded-lg focus:outline-none focus:border-amber-400 text-amber-200 font-bold tabular-nums"
+                      />
+                    </div>
+                  )}
+
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="input_fecha_cita" className="text-xs font-bold text-slate-300">
@@ -1126,10 +2096,10 @@ export default function CitasManager({
                       id="input_fecha_cita"
                       value={fechaCita}
                       onChange={(e) => setFechaCita(e.target.value)}
-                      disabled={isCelularRepetido}
-                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
+                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white tabular-nums"
                     />
                   </div>
+
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="input_hora_cita" className="text-xs font-bold text-slate-300">
@@ -1158,8 +2128,7 @@ export default function CitasManager({
                       placeholder="Ej. 10:30, 15:00 o 3:30 pm"
                       maxLength={12}
                       autoComplete="off"
-                      disabled={isCelularRepetido}
-                      className={`block w-full py-2.5 px-3 text-sm bg-[#111A2E] border rounded-lg focus:outline-none text-white disabled:opacity-50 disabled:cursor-not-allowed tabular-nums ${
+                      className={`block w-full py-2.5 px-3 text-sm bg-[#111A2E] border rounded-lg focus:outline-none text-white tabular-nums ${
                         horaCitaError
                           ? 'border-rose-500/70 focus:border-rose-400'
                           : 'border-[#2A3B5C] focus:border-sky-400'
@@ -1170,106 +2139,20 @@ export default function CitasManager({
                         <option key={slot} value={slot} />
                       ))}
                     </datalist>
-                    {horaCitaError && (
-                      <p className="mt-1 text-xs text-rose-400">{horaCitaError}</p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Estado de la cita y re-llamada */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label htmlFor="select_estado_cita" className="text-xs font-bold text-slate-300">
-                        Estado de la cita
-                      </label>
-                      <FieldTag kind="opcional" />
-                    </div>
-                    <select
-                      id="select_estado_cita"
-                      value={estadoCita}
-                      onChange={(e) => {
-                        const val = e.target.value as EstadoCita;
-                        setEstadoCita(val);
-                        if (val === EstadoCita.REPROGRAMAR) {
-                          const todayStr = getLocalDateString();
-                          if (!fechaNuevaLlamada || fechaNuevaLlamada < todayStr) {
-                            setFechaNuevaLlamada(todayStr);
-                          }
-                        }
-                      }}
-                      disabled={isCelularRepetido}
-                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <option value="">Prospecto (por defecto)</option>
-                      <option value={EstadoCita.PROSPECTO}>Prospecto: por contactar</option>
-                      <option value={EstadoCita.REPROGRAMAR}>Reprogramar: llamada pospuesta</option>
-                      <option value={EstadoCita.AGENDADA}>Agendada: cita confirmada</option>
-                      <option value={EstadoCita.REALIZADA}>Exitosa: cita realizada</option>
-                      <option value={EstadoCita.CANCELADA}>Cancelada: descartado</option>
-                    </select>
-                  </div>
-
-                  {estadoCita === EstadoCita.REPROGRAMAR && (
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label
-                          htmlFor="input_fecha_nueva_llamada"
-                          className="text-xs font-bold text-amber-300 flex items-center gap-1"
-                        >
-                          <Phone className="w-3.5 h-3.5 text-amber-400" />
-                          Fecha próxima llamada
-                        </label>
-                        <FieldTag kind="obligatorio" />
-                      </div>
-                      <input
-                        type="date"
-                        id="input_fecha_nueva_llamada"
-                        value={fechaNuevaLlamada}
-                        onChange={(e) => setFechaNuevaLlamada(e.target.value)}
-                        disabled={isCelularRepetido}
-                        className="block w-full py-2.5 px-3 text-sm bg-amber-950/30 border border-amber-500/40 rounded-lg focus:outline-none focus:border-amber-400 text-amber-200 font-bold disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
-                      />
-                    </div>
-                  )}
-
-                  <div className={estadoCita === EstadoCita.REPROGRAMAR ? 'sm:col-span-2' : ''}>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label htmlFor="select_notas" className="text-xs font-bold text-slate-300">
-                        Motivo o detalle de seguimiento
-                      </label>
-                      <FieldTag kind="opcional" />
-                    </div>
-                    <select
-                      id="select_notas"
-                      value={notas}
-                      onChange={(e) => setNotas(e.target.value)}
-                      disabled={isCelularRepetido}
-                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <option value="">Seleccione un motivo...</option>
-                      <option value="Agente Inmobiliario">Agente Inmobiliario</option>
-                      <option value="Malas experiencias">Malas experiencias</option>
-                      <option value="No contesta / Reagendar">No contesta / Reagendar</option>
-                      <option value="No desea exclusividad">No desea exclusividad</option>
-                      <option value="Solo trato directo">Solo trato directo</option>
-                      <option value="Tiene exclusiva (otra agencia)">Tiene exclusiva (otra agencia)</option>
-                      <option value="Trabaja en abierto (multiagente)">Trabaja en abierto (multiagente)</option>
-                      <option value="Ya vendido / Alquilado">Ya vendido / Alquilado</option>
-                    </select>
+                    {horaCitaError && <p className="mt-1 text-xs text-rose-400">{horaCitaError}</p>}
                   </div>
                 </div>
               </section>
 
-              {/* BLOQUE 4: Captación y bono (o Captación y seguimiento en modalidad comercial) */}
+              {/* BLOQUE 4: Estado de captación */}
               <section className="p-4 sm:p-5 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-4">
                 <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2.5">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <ClipboardCheck className="w-4 h-4 text-sky-400" />
-                    {isCommercialForm ? '4. Captación y seguimiento' : '4. Captación y bono'}
+                    4. Estado de captación
                   </h3>
                   <span className="text-xs text-slate-400">
-                    {isCommercialForm ? 'Modalidad comercial' : 'Estado comercial'}
+                    Independiente del estado para la cita · Permite avanzar o retroceder
                   </span>
                 </div>
 
@@ -1277,59 +2160,55 @@ export default function CitasManager({
                   <div className="p-3 bg-emerald-950/30 border border-emerald-500/30 rounded-lg text-xs text-emerald-200 flex items-start gap-2">
                     <Briefcase className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                     <p className="leading-relaxed">
-                      Este registro corresponde a <strong>Comisión sobre cierre</strong>. No genera bono fijo ni ingresa a planilla mensual; al captarse pasa al módulo <em>Operaciones inmobiliarias</em>.
+                      Modalidad <strong>Comisión sobre cierre</strong>: no genera bono fijo ni ingresa a planilla mensual; las operaciones cerradas se liquidan en el módulo <em>Operaciones</em>.
+                    </p>
+                  </div>
+                )}
+
+                {editingOriginalCita?.estadoCierre === EstadoCierre.LIQUIDADO && (
+                  <div className="p-3 bg-blue-950/40 border border-blue-500/35 rounded-lg text-xs text-blue-200 flex items-start gap-2">
+                    <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                    <p>
+                      Este registro tiene un bono ya liquidado en planilla. Si modifica su estado de captación, la liquidación histórica pagada se conservará intacta y se notificará para revisión administrativa.
                     </p>
                   </div>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Estado de cierre */}
                   <div className={isCommercialForm || !isAdmin ? 'sm:col-span-2' : ''}>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="select_estado_cierre" className="text-xs font-bold text-slate-300">
-                        Estado del cierre
+                        Estado de captación
                       </label>
-                      <FieldTag kind="opcional" />
+                      <FieldTag kind="obligatorio" />
                     </div>
                     <select
                       id="select_estado_cierre"
-                      value={estadoCierre}
+                      value={
+                        estadoCierre === EstadoCierre.LIQUIDADO
+                          ? EstadoCierre.CERRADO
+                          : estadoCierre
+                      }
                       onChange={(e) => setEstadoCierre(e.target.value as EstadoCierre)}
-                      disabled={!canEditCierre || isCelularRepetido}
+                      disabled={
+                        !canEditCierre ||
+                        (!isAdmin && editingOriginalCita?.estadoCierre === EstadoCierre.LIQUIDADO)
+                      }
                       className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <option value="">Pendiente (por defecto)</option>
-                      <option value={EstadoCierre.CAPTACION_EN_TRAMITE}>
-                        Captación en trámite: proceso en curso
-                      </option>
-                      <option value={EstadoCierre.PENDIENTE}>
-                        Pendiente: captado, falta cierre
-                      </option>
-                      <option value={EstadoCierre.EN_SEGUIMIENTO}>
-                        En seguimiento: propiedad en promoción
-                      </option>
-                      <option value={EstadoCierre.DESCARTADO}>
-                        Descartado: no procede
-                      </option>
-                      {!isCommercialForm && (
-                        <>
-                          <option value={EstadoCierre.CERRADO}>
-                            Cerrado: genera bono por cierre
-                          </option>
-                          <option value={EstadoCierre.LIQUIDADO}>
-                            Liquidado: bono pagado en planilla
-                          </option>
-                        </>
-                      )}
+                      {ESTADO_CAPTACION_OPCIONES.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                     {!canEditCierre && (
                       <p className="text-xs text-slate-400 mt-1">
-                        El control de cierre está reservado al administrador.
+                        La edición del estado de captación requiere autorización del administrador.
                       </p>
                     )}
                   </div>
 
-                  {/* Bono por cierre: visible únicamente para Admin en modalidad BASICO_BONOS */}
                   {isAdmin && !isCommercialForm && (
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -1351,7 +2230,7 @@ export default function CitasManager({
                         />
                       </div>
                       <p className="text-xs text-slate-400 mt-1">
-                        Se asigna automáticamente según el tipo de operación y la configuración vigente.
+                        Asignado según tipo de operación y configuración vigente.
                       </p>
                     </div>
                   )}
@@ -1362,7 +2241,7 @@ export default function CitasManager({
                       <div className="sm:col-span-2">
                         <div className="flex items-center justify-between mb-1.5">
                           <label htmlFor="input_fecha_cierre" className="text-xs font-bold text-slate-300">
-                            Fecha del cierre comercial
+                            Fecha de cierre
                           </label>
                           <FieldTag kind="obligatorio" />
                         </div>
@@ -1371,11 +2250,76 @@ export default function CitasManager({
                           id="input_fecha_cierre"
                           value={fechaCierre}
                           onChange={(e) => setFechaCierre(e.target.value)}
-                          disabled={!canEditCierre || isCelularRepetido}
+                          disabled={!canEditCierre}
                           className="block w-full sm:max-w-xs py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
                         />
                       </div>
                     )}
+                </div>
+              </section>
+
+              {/* BLOQUE 5: Motivo de cancelación (condicional) y Observaciones */}
+              <section className="p-4 sm:p-5 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-4">
+                <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2.5">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-sky-400" />
+                    5. Motivo de cancelación y observaciones
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5 gap-2">
+                      <label htmlFor="select_motivo_cancelacion" className="text-xs font-bold text-slate-300">
+                        Motivo de cancelación
+                      </label>
+                      <FieldTag kind="condicional" />
+                    </div>
+                    <select
+                      id="select_motivo_cancelacion"
+                      value={motivoCancelacion}
+                      onChange={(e) => setMotivoCancelacion(e.target.value)}
+                      disabled={!isMotivoCancelacionEnabled}
+                      className="block w-full py-2.5 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <option value="">
+                        {isMotivoCancelacionEnabled
+                          ? 'Seleccione motivo de cancelación...'
+                          : 'Disponible solo en «Cancelada: Descartado»'}
+                      </option>
+                      {MOTIVOS_CANCELACION_OPCIONES.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                      {motivoCancelacion &&
+                        !MOTIVOS_CANCELACION_OPCIONES.includes(
+                          motivoCancelacion as (typeof MOTIVOS_CANCELACION_OPCIONES)[number]
+                        ) && <option value={motivoCancelacion}>{motivoCancelacion}</option>}
+                    </select>
+                    {!isMotivoCancelacionEnabled && motivoCancelacion && (
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        Valor histórico conservado: «{motivoCancelacion}» (no se eliminará al guardar).
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="input_observaciones" className="text-xs font-bold text-slate-300">
+                        Observaciones
+                      </label>
+                      <FieldTag kind="opcional" />
+                    </div>
+                    <textarea
+                      id="input_observaciones"
+                      rows={2}
+                      placeholder="Notas adicionales del propietario, horario preferido, características del inmueble..."
+                      value={notas}
+                      onChange={(e) => setNotas(e.target.value)}
+                      className="block w-full py-2 px-3 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white resize-none"
+                    />
+                  </div>
                 </div>
               </section>
 
@@ -1391,636 +2335,465 @@ export default function CitasManager({
                 )}
                 <button
                   type="submit"
-                  disabled={isCelularRepetido || activeAsistentes.length === 0}
-                  className="flex-1 sm:flex-none sm:min-w-[200px] flex items-center justify-center gap-2 bg-[#004CE6] hover:bg-[#003EC2] text-white py-2.5 px-6 rounded-lg font-bold text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={
+                    isSaving ||
+                    isBlockedByCrossAssistant ||
+                    isBlockedByExactDuplicate ||
+                    needsDifferentPropertyCheck ||
+                    activeAsistentes.length === 0
+                  }
+                  className="flex-1 sm:flex-none sm:min-w-[210px] flex items-center justify-center gap-2 bg-[#004CE6] hover:bg-[#003EC2] text-white py-2.5 px-6 rounded-lg font-bold text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   id="submit_cita_btn"
                 >
                   <PlusCircle className="w-4 h-4" />
-                  {editingId ? 'Guardar cambios' : 'Guardar registro'}
+                  {isSaving
+                    ? 'Guardando...'
+                    : editingId
+                    ? 'Guardar cambios'
+                    : 'Guardar registro'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       ) : (
-        /* VISTA DE REGISTROS */
-        <div className="w-full space-y-5">
-          {/* Panel de búsqueda, filtros y resumen de bonos */}
+        /* PESTAÑA REGISTROS (ACTIVOS + PAPELERA SOLO ADMIN) */
+        <div className="w-full space-y-4">
+          {/* Barra superior de vista Activos / Papelera + acciones de tabla */}
           <div className="bg-[#111A2E] p-4 sm:p-5 rounded-2xl border border-[#1E2D4A] space-y-4" id="filters_panel">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                <Filter className="w-4 h-4 text-sky-400" />
-                Búsqueda y filtros de registros
-              </h2>
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={handleClearFilters}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#16223B] hover:bg-[#1E2D4A] text-sky-300 border border-[#2A3B5C] rounded-lg text-xs font-bold cursor-pointer transition-colors"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Limpiar filtros
-                </button>
-              )}
-            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                  <Filter className="w-4 h-4 text-sky-400" />
+                  Registros de prospección
+                </h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-              {/* Buscador */}
-              <div className="relative lg:col-span-2">
-                <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400">
-                  <Search className="w-4 h-4" />
-                </span>
-                <input
-                  type="text"
-                  placeholder="Buscar por cliente, colaborador, dirección, distrito o celular..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(capitalizeWords(e.target.value))}
-                  className="pl-9 pr-8 py-2.5 w-full text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 placeholder-slate-400 text-white"
-                />
-                {searchTerm && (
+                {isAdmin && (
+                  <div className="flex items-center bg-[#0B1120] p-1 rounded-xl border border-[#1E2D4A] ml-1">
+                    <button
+                      type="button"
+                      onClick={() => setRegistrosView('activos')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                        registrosView === 'activos'
+                          ? 'bg-[#004CE6] text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Activos ({citas.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistrosView('papelera')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5 ${
+                        registrosView === 'papelera'
+                          ? 'bg-rose-600 text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Papelera ({deletedCitas.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {registrosView === 'activos' && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setSearchTerm('')}
-                    aria-label="Limpiar búsqueda"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    onClick={() => setColumnsModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] text-slate-200 border border-[#2A3B5C] rounded-lg text-xs font-bold cursor-pointer"
                   >
-                    <X className="w-4 h-4" />
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
+                    Columnas ({visibleColumns.length})
                   </button>
-                )}
-              </div>
 
-              {/* Filtro Colaborador (solo Administrador) */}
-              {isAdmin && (
-                <div>
-                  <select
-                    value={filterAsistente}
-                    onChange={(e) => setFilterAsistente(e.target.value)}
-                    className="py-2.5 px-3 w-full text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
-                  >
-                    <option value="TODOS">Todos los colaboradores</option>
-                    {asistentes.map((as) => (
-                      <option key={as.id} value={as.id}>
-                        {as.nombreCompleto}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setExportMenuOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Exportar Excel
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                    {exportMenuOpen && (
+                      <div className="absolute right-0 mt-1.5 w-56 bg-[#0B1120] border border-[#2A3B5C] rounded-xl shadow-2xl z-30 py-1.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => handleExportExcel('filtrados')}
+                          className="w-full text-left px-3.5 py-2 hover:bg-[#1E2D4A] text-slate-200 flex items-center justify-between cursor-pointer"
+                        >
+                          <span>Solo registros filtrados</span>
+                          <span className="text-sky-400 font-bold tabular-nums">{sortedCitas.length}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleExportExcel('todos')}
+                          className="w-full text-left px-3.5 py-2 hover:bg-[#1E2D4A] text-slate-200 flex items-center justify-between cursor-pointer"
+                        >
+                          <span>Todos mis registros</span>
+                          <span className="text-emerald-400 font-bold tabular-nums">{citas.length}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={handleClearFilters}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#16223B] hover:bg-[#1E2D4A] text-sky-300 border border-[#2A3B5C] rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Limpiar filtros
+                    </button>
+                  )}
                 </div>
               )}
-
-              {/* Filtro Estado Cita */}
-              <div>
-                <select
-                  value={filterEstadoCita}
-                  onChange={(e) => setFilterEstadoCita(e.target.value)}
-                  className="py-2.5 px-3 w-full text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
-                >
-                  <option value="TODOS">Todos los estados de cita</option>
-                  <option value={EstadoCita.PROSPECTO}>Prospecto</option>
-                  <option value={EstadoCita.REPROGRAMAR}>Reprogramar</option>
-                  <option value={EstadoCita.AGENDADA}>Agendada</option>
-                  <option value={EstadoCita.REALIZADA}>Exitosa</option>
-                  <option value={EstadoCita.CANCELADA}>Cancelada</option>
-                </select>
-              </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 items-center">
-              <div className="lg:col-span-2">
-                <select
-                  value={filterEstadoCierre}
-                  onChange={(e) => setFilterEstadoCierre(e.target.value)}
-                  className="py-2.5 px-3 w-full text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
-                >
-                  <option value="TODOS">Todos los estados de cierre</option>
-                  <option value={EstadoCierre.CAPTACION_EN_TRAMITE}>Captación en trámite</option>
-                  <option value={EstadoCierre.PENDIENTE}>Pendiente de cierre</option>
-                  <option value={EstadoCierre.EN_SEGUIMIENTO}>En seguimiento</option>
-                  <option value={EstadoCierre.DESCARTADO}>Descartado</option>
-                  <option value={EstadoCierre.CERRADO}>Cerrado</option>
-                  <option value={EstadoCierre.LIQUIDADO}>Liquidado</option>
-                </select>
-              </div>
+            {registrosView === 'activos' ? (
+              <>
+                {/* Fila principal de búsqueda y filtros */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-2.5">
+                  <div className="relative lg:col-span-4">
+                    <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400">
+                      <Search className="w-4 h-4" />
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="Buscar propietario, teléfono, dirección, distrito, código..."
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="pl-9 pr-8 py-2 w-full text-xs sm:text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 placeholder-slate-400 text-white"
+                    />
+                    {searchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        aria-label="Limpiar búsqueda"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
 
-              {/* Resumen cuantitativo: montos de bonos visibles únicamente para Administrador */}
-              <div className={`lg:col-span-2 grid ${isAdmin ? 'grid-cols-3' : 'grid-cols-1'} gap-2 text-xs`}>
-                <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-lg px-3 py-2">
-                  <span className="text-slate-400 block">Registros encontrados</span>
-                  <span className="text-sm font-bold text-white tabular-nums">{filteredCitas.length}</span>
+                  {isAdmin && (
+                    <div className="lg:col-span-2">
+                      <select
+                        value={filterAsistente}
+                        onChange={(e) => setFilterAsistente(e.target.value)}
+                        aria-label="Filtrar por asistente"
+                        className="py-2 px-2.5 w-full text-xs sm:text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                      >
+                        <option value="TODOS">Todos los asistentes</option>
+                        {asistentes.map((as) => (
+                          <option key={as.id} value={as.id}>
+                            {as.nombreCompleto}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className={isAdmin ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                    <select
+                      value={filterEstadoCita}
+                      onChange={(e) => setFilterEstadoCita(e.target.value)}
+                      aria-label="Filtrar por estado para la cita"
+                      className="py-2 px-2.5 w-full text-xs sm:text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                    >
+                      <option value="TODOS">Estado cita: Todos</option>
+                      {ESTADO_CITA_OPCIONES.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className={isAdmin ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                    <select
+                      value={filterEstadoCierre}
+                      onChange={(e) => setFilterEstadoCierre(e.target.value)}
+                      aria-label="Filtrar por estado de captación"
+                      className="py-2 px-2.5 w-full text-xs sm:text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg focus:outline-none focus:border-sky-400 text-white"
+                    >
+                      <option value="TODOS">Captación: Todos</option>
+                      {ESTADO_CAPTACION_OPCIONES.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedFilters((v) => !v)}
+                      className="w-full py-2 px-3 text-xs font-bold bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] rounded-lg text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Más filtros</span>
+                      {showAdvancedFilters ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-sky-400" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-sky-400" />
+                      )}
+                    </button>
+                  </div>
                 </div>
-                {isAdmin && (
-                  <>
-                    <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-lg px-3 py-2">
-                      <span className="text-slate-400 block">Bonos estimados</span>
-                      <span className="text-sm font-bold text-sky-300 tabular-nums">
-                        {formatPEN(summaryBonos.estimados)}
-                      </span>
-                    </div>
-                    <div className="bg-[#0B1120] border border-emerald-500/30 rounded-lg px-3 py-2">
-                      <span className="text-emerald-300 block">Bonos generados</span>
-                      <span className="text-sm font-bold text-emerald-400 tabular-nums">
-                        {formatPEN(summaryBonos.generadosTotal)}
-                      </span>
-                    </div>
-                  </>
+
+                {/* Filtros avanzados colapsables (Distrito, Inmueble, Operación, Fechas, Orden) */}
+                {showAdvancedFilters && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-3 border-t border-[#1E2D4A]">
+                    <select
+                      value={filterDistrito}
+                      onChange={(e) => setFilterDistrito(e.target.value)}
+                      aria-label="Filtrar por distrito"
+                      className="py-2 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                    >
+                      <option value="TODOS">Distrito: Todos</option>
+                      {distritosDisponibles.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={filterTipoPropiedad}
+                      onChange={(e) => setFilterTipoPropiedad(e.target.value)}
+                      aria-label="Filtrar por tipo de inmueble"
+                      className="py-2 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                    >
+                      <option value="TODOS">Inmueble: Todos</option>
+                      {tiposPropiedadDisponibles.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={filterOperacion}
+                      onChange={(e) => setFilterOperacion(e.target.value)}
+                      aria-label="Filtrar por operación"
+                      className="py-2 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                    >
+                      <option value="TODOS">Operación: Todas</option>
+                      <option value={TipoOperacionCita.VENTA}>Venta</option>
+                      <option value={TipoOperacionCita.ALQUILER}>Alquiler</option>
+                    </select>
+
+                    <select
+                      value={filterDateField}
+                      onChange={(e) =>
+                        setFilterDateField(
+                          e.target.value as 'registro' | 'cita' | 'seguimiento' | 'cierre'
+                        )
+                      }
+                      aria-label="Campo de fecha a filtrar"
+                      className="py-2 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                    >
+                      <option value="registro">Fecha de registro</option>
+                      <option value="cita">Fecha de cita</option>
+                      <option value="seguimiento">Fecha de seguimiento</option>
+                      <option value="cierre">Fecha de cierre</option>
+                    </select>
+
+                    <input
+                      type="date"
+                      value={filterDateFrom}
+                      onChange={(e) => setFilterDateFrom(e.target.value)}
+                      title="Fecha desde"
+                      className="py-2 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums"
+                    />
+
+                    <input
+                      type="date"
+                      value={filterDateTo}
+                      onChange={(e) => setFilterDateTo(e.target.value)}
+                      title="Fecha hasta"
+                      className="py-2 px-2.5 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums"
+                    />
+                  </div>
                 )}
+
+                {/* Resumen cuantitativo y ordenamiento */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1E2D4A] text-xs">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-slate-300 tabular-nums">
+                      Encontrados: <strong className="text-white">{sortedCitas.length}</strong> de{' '}
+                      <strong className="text-slate-200">{citas.length}</strong>
+                    </span>
+                    {isAdmin && (
+                      <>
+                        <span className="text-slate-500">·</span>
+                        <span className="text-slate-300 tabular-nums">
+                          Bonos estimados:{' '}
+                          <strong className="text-sky-300">{formatPEN(summaryBonos.estimados)}</strong>
+                        </span>
+                        <span className="text-slate-500">·</span>
+                        <span className="text-slate-300 tabular-nums">
+                          Bonos generados:{' '}
+                          <strong className="text-emerald-400">
+                            {formatPEN(summaryBonos.generadosTotal)}
+                          </strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-400">Ordenar:</span>
+                    <select
+                      value={sortBy}
+                      onChange={(e) =>
+                        setSortBy(
+                          e.target.value as 'reciente' | 'urgente' | 'fechaCita' | 'propietario'
+                        )
+                      }
+                      className="py-1 px-2 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                    >
+                      <option value="urgente">Seguimientos urgentes primero</option>
+                      <option value="reciente">Registro más reciente</option>
+                      <option value="fechaCita">Fecha de cita</option>
+                      <option value="propietario">Propietario (A–Z)</option>
+                    </select>
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* Buscador de Papelera (solo Admin) */
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1E2D4A]">
+                <div className="relative flex-1 min-w-[240px] max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Buscar en papelera por propietario, teléfono, distrito o motivo..."
+                    value={papeleraSearch}
+                    onChange={(e) => setPapeleraSearch(e.target.value)}
+                    className="pl-9 pr-3 py-2 w-full text-xs sm:text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white"
+                  />
+                </div>
+                <p className="text-xs text-slate-400">
+                  Los registros en papelera no aparecen en estadísticas, calendario ni alertas, y no alteran liquidaciones pagadas.
+                </p>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* Contenedor de listado */}
-          <div
-            className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-xl overflow-hidden"
-            id="citas_table_wrapper"
-          >
-            {filteredCitas.length === 0 ? (
-              <div className="p-10 text-center space-y-3">
-                <Info className="w-8 h-8 text-slate-500 mx-auto" />
-                <h3 className="text-base font-bold text-slate-200">No se encontraron registros</h3>
-                <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  {hasActiveFilters
-                    ? 'No hay registros que coincidan con los filtros aplicados.'
-                    : 'Aún no se han registrado prospectos en el sistema.'}
-                </p>
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={handleClearFilters}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#16223B] hover:bg-[#1E2D4A] text-sky-300 border border-[#2A3B5C] rounded-lg text-xs font-bold cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Limpiar filtros
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-                {/* Vista móvil y tablet (< lg): tarjetas adaptables sin desborde */}
-                <div className="lg:hidden divide-y divide-[#1E2D4A]">
-                  {sortedCitas.map((cita) => {
-                    const alertActive = isReprogramadaAlert(cita);
-                    const isGenerated =
-                      cita.estadoCierre === EstadoCierre.CERRADO ||
-                      cita.estadoCierre === EstadoCierre.LIQUIDADO;
-                    const isDiscarded =
-                      cita.estadoCierre === EstadoCierre.DESCARTADO ||
-                      cita.estadoCita === EstadoCita.CANCELADA;
-
-                    return (
-                      <div key={cita.id} className="p-4 space-y-3">
-                        {/* Cabecera móvil: Cliente + badges de estado */}
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-sm font-bold text-white">
-                              {cita.clienteNombre || 'Sin nombre registrado'}
-                            </p>
-                            <p className="text-xs text-slate-300 tabular-nums mt-0.5">
-                              {cita.clienteCelular} · {cita.asistenteNombre}
-                            </p>
-                            {alertActive && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-500/20 text-amber-300 text-xs font-bold rounded border border-amber-500/40 animate-pulse mt-1.5">
-                                <Phone className="w-3 h-3 text-amber-400" />
-                                ¡VOLVER A LLAMAR HOY!
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`inline-flex px-2.5 py-0.5 rounded text-xs font-bold ${getCitaBadge(
-                                cita.estadoCita
-                              )}`}
-                            >
-                              {getCitaLabel(cita.estadoCita)}
-                            </span>
-                            <span
-                              className={`inline-flex px-2.5 py-0.5 rounded text-xs ${getCierreBadge(
-                                cita.estadoCierre
-                              )}`}
-                            >
-                              {getCierreLabel(cita.estadoCierre)}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Bloque fechas */}
-                        <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-lg p-3 space-y-1.5 text-xs">
-                          <div className="flex justify-between text-slate-300">
-                            <span>Llamada:</span>
-                            <span className="font-bold tabular-nums">
-                              {formatToDDMMYYYY(cita.fechaLlamada)}{' '}
-                              {cita.horaLlamada ? `(${cita.horaLlamada})` : ''}
-                            </span>
-                          </div>
-                          {cita.estadoCita === EstadoCita.REPROGRAMAR && cita.fechaNuevaLlamada && (
-                            <div
-                              className={`text-amber-300 font-bold text-xs flex items-center justify-between p-1.5 rounded border border-amber-500/40 ${
-                                alertActive
-                                  ? 'animate-pulse bg-amber-900/80 border-amber-400 text-amber-200'
-                                  : 'bg-amber-950/60'
-                              }`}
-                            >
-                              <span>Re-Llamar:</span>
-                              <span className="tabular-nums">{formatToDDMMYYYY(cita.fechaNuevaLlamada)}</span>
-                            </div>
-                          )}
-                          <div className="flex justify-between text-slate-200">
-                            <span>Cita:</span>
-                            <span className="font-bold tabular-nums">
-                              {cita.fechaCita
-                                ? `${formatToDDMMYYYY(cita.fechaCita)} ${cita.horaCita || ''}`
-                                : 'Sin programar'}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Inmueble + Bono (solo admin) */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="text-slate-300 min-w-0">
-                            <span className="text-emerald-300 font-bold">
-                              {cita.distritoPropiedad || 'Distrito por definir'}
-                            </span>
-                            <span className="text-slate-400">
-                              {' '}
-                              · {cita.tipoPropiedad} · {cita.tipoOperacion}
-                            </span>
-                            {cita.direccionPropiedad && (
-                              <p className="text-slate-400 truncate mt-0.5">{cita.direccionPropiedad}</p>
-                            )}
-                          </div>
-                          {isAdmin && (
-                            <div className="text-right">
-                              {cita.modalidadOrigen === 'COMISION_CIERRE' ? (
-                                <span className="inline-flex px-2 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-500/30 font-bold text-[11px]">
-                                  Comisión s/ cierre
-                                </span>
-                              ) : (
-                                <>
-                                  <span className="text-xs text-slate-400 block">
-                                    {isGenerated
-                                      ? 'Bono generado'
-                                      : isDiscarded
-                                      ? 'No aplica'
-                                      : 'Bono estimado'}
-                                  </span>
-                                  <span
-                                    className={`text-sm font-bold tabular-nums ${
-                                      isGenerated
-                                        ? 'text-emerald-400'
-                                        : isDiscarded
-                                        ? 'text-slate-500 line-through'
-                                        : 'text-sky-300'
-                                    }`}
-                                  >
-                                    {formatPEN(cita.montoBono)}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Acciones identificables */}
-                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-[#1E2D4A]">
-                          {onPromoteCitaToOperacion &&
-                            (cita.modalidadOrigen === 'COMISION_CIERRE' ||
-                              getEffectiveModalidad(
-                                asistentes.find((a) => a.id === cita.asistenteId)
-                              ) === 'COMISION_CIERRE') && (
-                              <button
-                                type="button"
-                                onClick={() => onPromoteCitaToOperacion(cita)}
-                                className="px-3 py-1.5 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-300 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Briefcase className="w-3.5 h-3.5" />
-                                {operaciones.some((o) => o.citaId === cita.id)
-                                  ? 'Ver operación'
-                                  : 'Crear operación'}
-                              </button>
-                            )}
-                          <button
-                            type="button"
-                            onClick={() => setViewingCita(cita)}
-                            className="px-3 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            Ver
-                          </button>
-
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => handleEdit(cita)}
-                              className="px-3 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Edit className="w-3.5 h-3.5" />
-                              Editar
-                            </button>
-                          )}
-
-                          {canDelete &&
-                            (deleteConfirmId === cita.id ? (
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(cita.id)}
-                                  className="px-3 py-1.5 text-xs font-bold bg-rose-600 text-white rounded-lg cursor-pointer"
-                                >
-                                  Confirmar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteConfirmId(null)}
-                                  className="px-3 py-1.5 text-xs font-bold bg-[#1E2D4A] text-slate-300 rounded-lg cursor-pointer"
-                                >
-                                  No
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setDeleteConfirmId(cita.id)}
-                                className="px-3 py-1.5 bg-[#0B1120] hover:bg-rose-950/40 border border-[#2A3B5C] hover:border-rose-500/40 text-rose-300 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Eliminar
-                              </button>
-                            ))}
-                        </div>
-                      </div>
-                    );
-                  })}
+          {/* CONTENIDO: PAPELERA VS TABLA ACTIVA */}
+          {registrosView === 'papelera' && isAdmin ? (
+            <div className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-xl overflow-hidden">
+              {filteredDeletedCitas.length === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <Trash2 className="w-8 h-8 text-slate-500 mx-auto" />
+                  <h3 className="text-sm font-bold text-slate-200">La papelera está vacía</h3>
+                  <p className="text-xs text-slate-400">
+                    Los registros eliminados aparecerán aquí para recuperación o depuración definitiva.
+                  </p>
                 </div>
-
-                {/* Vista escritorio (>= lg): tabla limpia con tipografía Play */}
-                <div className="hidden lg:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-[#0B1120] border-b border-[#1E2D4A] text-slate-300 text-xs font-bold">
-                        <th className="py-3.5 px-4">Colaborador</th>
-                        <th className="py-3.5 px-4">Llamada / Cita</th>
-                        <th className="py-3.5 px-4">Cliente / Contacto</th>
-                        <th className="py-3.5 px-4">Dirección / Distrito</th>
-                        <th className="py-3.5 px-4">Motivo</th>
-                        <th className="py-3.5 px-4">Estado cita</th>
-                        <th className="py-3.5 px-4">{isAdmin ? 'Bono / Cierre' : 'Seguimiento'}</th>
-                        <th className="py-3.5 px-4 text-right">Acciones</th>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300 border-collapse">
+                    <thead className="bg-[#0B1120] border-b border-[#1E2D4A] text-slate-300 font-bold">
+                      <tr>
+                        <th className="py-3 px-4">Propietario / Teléfono</th>
+                        <th className="py-3 px-4">Inmueble / Distrito</th>
+                        <th className="py-3 px-4">Asistente</th>
+                        <th className="py-3 px-4">Estados</th>
+                        <th className="py-3 px-4">Eliminado por / Fecha</th>
+                        <th className="py-3 px-4">Motivo</th>
+                        <th className="py-3 px-4 text-right sticky right-0 bg-[#0B1120]">Acciones</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#1E2D4A]/70 text-sm text-slate-300">
-                      {sortedCitas.map((cita) => {
-                        const alertActive = isReprogramadaAlert(cita);
-                        const isGenerated =
-                          cita.estadoCierre === EstadoCierre.CERRADO ||
-                          cita.estadoCierre === EstadoCierre.LIQUIDADO;
-                        const isDiscarded =
-                          cita.estadoCierre === EstadoCierre.DESCARTADO ||
-                          cita.estadoCita === EstadoCita.CANCELADA;
-                        const rowModalidad: ModalidadColaborador =
-                          cita.modalidadOrigen ||
-                          getEffectiveModalidad(
-                            asistentes.find((a) => a.id === cita.asistenteId)
-                          );
-                        const isCommercialRow = rowModalidad === 'COMISION_CIERRE';
-                        const linkedOp = operaciones.find((o) => o.citaId === cita.id);
-
+                    <tbody className="divide-y divide-[#1E2D4A]">
+                      {filteredDeletedCitas.map((cita) => {
+                        const lockedByPayroll = isCitaLinkedToPaidSettlement(cita);
                         return (
-                          <tr
-                            key={cita.id}
-                            className="transition-colors hover:bg-[#1E2D4A]/35"
-                            id={`cita_row_${cita.id}`}
-                          >
-                            {/* Colaborador */}
-                            <td className="py-3.5 px-4">
-                              <span className="font-bold text-white text-sm block">
-                                {cita.asistenteNombre}
+                          <tr key={cita.id} className="hover:bg-[#1E2D4A]/30">
+                            <td className="py-3 px-4">
+                              <span className="font-bold text-white block">
+                                {cita.clienteNombre || 'Sin nombre'}
                               </span>
-                              {isAdmin && (
-                                <span
-                                  className={`inline-flex mt-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                                    isCommercialRow
-                                      ? 'bg-emerald-950/50 text-emerald-300 border-emerald-500/35'
-                                      : 'bg-sky-950/40 text-sky-300 border-sky-500/30'
-                                  }`}
-                                >
-                                  {getModalidadShortLabel(rowModalidad)}
-                                </span>
-                              )}
+                              <span className="text-slate-400 tabular-nums">{cita.clienteCelular}</span>
                             </td>
-
-                            {/* Llamada / Cita */}
-                            <td className="py-3.5 px-4 tabular-nums">
-                              <div className="text-slate-300 text-xs flex items-center gap-1 mb-1">
-                                <span className="font-bold text-slate-200">Llamada:</span>{' '}
-                                {formatToDDMMYYYY(cita.fechaLlamada)}{' '}
-                                {cita.horaLlamada ? `(${cita.horaLlamada})` : ''}
-                              </div>
-                              {cita.estadoCita === EstadoCita.REPROGRAMAR && cita.fechaNuevaLlamada && (
-                                <div
-                                  className={`text-amber-300 font-bold text-xs flex items-center gap-1 mb-1 p-1 px-2 rounded border border-amber-500/40 ${
-                                    alertActive
-                                      ? 'animate-pulse bg-amber-900/90 border-amber-400 text-amber-200'
-                                      : 'bg-amber-950/80'
-                                  }`}
-                                >
-                                  <span className="font-bold text-amber-400">Re-Llamar:</span>{' '}
-                                  {formatToDDMMYYYY(cita.fechaNuevaLlamada)}
-                                </div>
-                              )}
-                              <div className="text-white font-bold text-sm flex items-center gap-1">
-                                <span className="text-slate-400 text-xs font-normal">Cita:</span>{' '}
-                                {cita.fechaCita ? (
-                                  formatToDDMMYYYY(cita.fechaCita)
-                                ) : (
-                                  <span className="text-slate-500 font-normal italic text-xs">
-                                    Sin programar
-                                  </span>
-                                )}
-                              </div>
-                              {cita.horaCita && (
-                                <div className="text-xs text-slate-400 pl-8">{cita.horaCita}</div>
-                              )}
+                            <td className="py-3 px-4">
+                              <span className="text-emerald-300 font-bold block">
+                                {cita.distritoPropiedad || '--'}
+                              </span>
+                              <span className="text-slate-400 truncate block max-w-[200px]">
+                                {cita.direccionPropiedad || cita.tipoPropiedad}
+                              </span>
                             </td>
-
-                            {/* Cliente / Contacto */}
-                            <td className="py-3.5 px-4">
-                              <div className="flex flex-col gap-1">
-                                {cita.clienteNombre ? (
-                                  <span className="font-bold text-white text-sm block">
-                                    {cita.clienteNombre}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-500 italic text-xs block">
-                                    Sin nombre
-                                  </span>
-                                )}
-                                <span className="text-xs text-slate-300 tabular-nums">
-                                  {cita.clienteCelular}
-                                </span>
-                                {alertActive && (
-                                  <span className="inline-flex w-max items-center gap-1 px-2 py-1 bg-amber-500/20 text-amber-300 text-xs font-bold rounded border border-amber-500/40 animate-pulse mt-1">
-                                    <Phone className="w-3 h-3 text-amber-400" />
-                                    ¡VOLVER A LLAMAR HOY!
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* Dirección / Distrito */}
-                            <td className="py-3.5 px-4 max-w-xs">
-                              {cita.direccionPropiedad ? (
-                                <span
-                                  className="text-slate-100 text-sm block truncate"
-                                  title={cita.direccionPropiedad}
-                                >
-                                  {cita.direccionPropiedad}
-                                </span>
-                              ) : (
-                                <span className="text-slate-500 text-xs italic block truncate">
-                                  Sin dirección
-                                </span>
-                              )}
-                              <div className="flex flex-wrap gap-1.5 mt-1 items-center">
-                                {cita.distritoPropiedad && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-950/50 text-emerald-300 text-xs font-bold rounded border border-emerald-500/30">
-                                    <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
-                                    {cita.distritoPropiedad}
-                                  </span>
-                                )}
-                                <span className="text-xs text-slate-400">
-                                  {cita.tipoPropiedad} · {cita.tipoOperacion}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* Motivo */}
-                            <td className="py-3.5 px-4">
-                              {cita.notas ? (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded bg-[#0B1120] text-slate-200 text-xs border border-[#2A3B5C]">
-                                  {cita.notas}
-                                </span>
-                              ) : (
-                                <span className="text-slate-500 italic text-xs">Sin especificar</span>
-                              )}
-                            </td>
-
-                            {/* Estado Cita */}
-                            <td className="py-3.5 px-4">
+                            <td className="py-3 px-4">{cita.asistenteNombre}</td>
+                            <td className="py-3 px-4 space-y-1">
                               <span
-                                className={`inline-flex px-2.5 py-1 rounded text-xs font-bold ${getCitaBadge(
+                                className={`inline-flex px-2 py-0.5 rounded text-[11px] font-bold ${getEstadoCitaBadge(
                                   cita.estadoCita
                                 )}`}
                               >
-                                {getCitaLabel(cita.estadoCita)}
+                                {getEstadoCitaLabel(cita.estadoCita)}
+                              </span>
+                              <span
+                                className={`inline-flex ml-1 px-2 py-0.5 rounded text-[11px] ${getEstadoCaptacionBadge(
+                                  cita.estadoCierre
+                                )}`}
+                              >
+                                {getEstadoCaptacionLabel(cita.estadoCierre)}
                               </span>
                             </td>
-
-                            {/* Bono / Cierre (montos visibles solo para Admin en BASICO_BONOS) */}
-                            <td className="py-3.5 px-4">
-                              <div className="space-y-1">
-                                <span
-                                  className={`inline-flex px-2.5 py-1 rounded text-xs ${getCierreBadge(
-                                    cita.estadoCierre
-                                  )}`}
-                                >
-                                  {getCierreLabel(cita.estadoCierre)}
-                                </span>
-                                {isAdmin && !isCommercialRow && (
-                                  <div className="flex items-center gap-1.5">
-                                    <span
-                                      className={`text-sm font-bold tabular-nums ${
-                                        isGenerated
-                                          ? 'text-emerald-400'
-                                          : isDiscarded
-                                          ? 'text-slate-500 line-through'
-                                          : 'text-sky-300'
-                                      }`}
-                                    >
-                                      {formatPEN(cita.montoBono)}
-                                    </span>
-                                    <span className="text-xs text-slate-400">
-                                      {isGenerated
-                                        ? 'Generado'
-                                        : isDiscarded
-                                        ? 'No aplica'
-                                        : 'Estimado'}
-                                    </span>
-                                  </div>
-                                )}
-                                {isCommercialRow && (
-                                  <div className="text-[11px] text-emerald-300 font-bold">
-                                    {linkedOp
-                                      ? `Op. ${linkedOp.inmuebleCodigo}`
-                                      : 'Comisión s/ cierre'}
-                                  </div>
-                                )}
-                              </div>
+                            <td className="py-3 px-4 tabular-nums">
+                              <span className="text-slate-200 block">{cita.eliminadoPor || '--'}</span>
+                              <span className="text-slate-400 text-[11px]">
+                                {cita.eliminadoEn
+                                  ? new Date(cita.eliminadoEn).toLocaleString('es-PE')
+                                  : '--'}
+                              </span>
                             </td>
-
-                            {/* Acciones */}
-                            <td className="py-3.5 px-4 text-right">
-                              <div className="flex items-center justify-end gap-1.5">
-                                {onPromoteCitaToOperacion && isCommercialRow && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onPromoteCitaToOperacion(cita)}
-                                    className="px-2.5 py-1.5 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-300 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                                    title="Gestionar en Operaciones inmobiliarias"
-                                  >
-                                    <Briefcase className="w-3.5 h-3.5" />
-                                    {linkedOp ? 'Operación' : 'A operación'}
-                                  </button>
-                                )}
+                            <td className="py-3 px-4 max-w-[200px]">
+                              <span className="text-slate-300">{cita.motivoEliminacion || '—'}</span>
+                            </td>
+                            <td className="py-3 px-4 text-right sticky right-0 bg-[#111A2E] border-l border-[#1E2D4A]">
+                              <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => setViewingCita(cita)}
-                                  className="px-2.5 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                                  title="Ver detalles del registro"
+                                  onClick={() => {
+                                    setViewingCita(cita);
+                                    setViewModalTab('historial');
+                                  }}
+                                  className="px-2.5 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                   Ver
                                 </button>
-
-                                {canEdit && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleEdit(cita)}
-                                    className="px-2.5 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                                    title="Editar registro"
-                                  >
-                                    <Edit className="w-3.5 h-3.5" />
-                                    Editar
-                                  </button>
-                                )}
-
-                                {canDelete &&
-                                  (deleteConfirmId === cita.id ? (
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDelete(cita.id)}
-                                        className="px-2.5 py-1.5 text-xs font-bold bg-rose-600 text-white rounded-lg cursor-pointer"
-                                      >
-                                        Sí
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setDeleteConfirmId(null)}
-                                        className="px-2.5 py-1.5 text-xs font-bold bg-[#1E2D4A] text-slate-300 rounded-lg cursor-pointer"
-                                      >
-                                        No
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setDeleteConfirmId(cita.id)}
-                                      className="px-2.5 py-1.5 bg-[#0B1120] hover:bg-rose-950/40 border border-[#2A3B5C] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                                      title="Eliminar registro"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      Eliminar
-                                    </button>
-                                  ))}
+                                <button
+                                  type="button"
+                                  onClick={() => handleAttemptRestore(cita)}
+                                  className="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <ArchiveRestore className="w-3.5 h-3.5" />
+                                  Restaurar
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={lockedByPayroll}
+                                  title={
+                                    lockedByPayroll
+                                      ? 'Bloqueado: vinculado a una liquidación pagada'
+                                      : 'Eliminar definitivamente'
+                                  }
+                                  onClick={() => setHardDeleteTarget(cita)}
+                                  className="px-2.5 py-1.5 bg-rose-950/50 hover:bg-rose-900/60 border border-rose-500/40 text-rose-300 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Definitivo
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2029,254 +2802,862 @@ export default function CitasManager({
                     </tbody>
                   </table>
                 </div>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          ) : (
+            /* TABLA ACTIVA PROFESIONAL CON CABECERA Y ACCIONES FIJAS */
+            <div
+              className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-xl overflow-hidden"
+              id="citas_table_wrapper"
+            >
+              {sortedCitas.length === 0 ? (
+                <div className="p-10 text-center space-y-3">
+                  <Info className="w-8 h-8 text-slate-500 mx-auto" />
+                  <h3 className="text-base font-bold text-slate-200">No se encontraron registros</h3>
+                  <p className="text-sm text-slate-400 max-w-md mx-auto">
+                    {hasActiveFilters
+                      ? 'No hay registros que coincidan con los filtros seleccionados.'
+                      : 'Aún no se han registrado prospectos en el sistema.'}
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={handleClearFilters}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#16223B] hover:bg-[#1E2D4A] text-sky-300 border border-[#2A3B5C] rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Limpiar filtros
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Vista móvil (< lg): tarjetas completas */}
+                  <div className="lg:hidden divide-y divide-[#1E2D4A]">
+                    {paginatedCitas.map((cita) => {
+                      const alertActive = isReprogramadaAlert(cita);
+                      const motivo = getEffectiveMotivoCancelacion(cita);
+                      const rowModalidad =
+                        cita.modalidadOrigen ||
+                        getEffectiveModalidad(asistentes.find((a) => a.id === cita.asistenteId));
+                      return (
+                        <div key={cita.id} className="p-4 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-white">
+                                {cita.clienteNombre || 'Sin nombre registrado'}
+                              </p>
+                              <p className="text-xs text-slate-300 tabular-nums mt-0.5">
+                                {cita.clienteCelular} · {cita.asistenteNombre}
+                              </p>
+                              {alertActive && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-500/20 text-amber-300 text-xs font-bold rounded border border-amber-500/40 mt-1">
+                                  <Phone className="w-3 h-3" />
+                                  Seguimiento pendiente hoy
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded text-xs font-bold ${getEstadoCitaBadge(
+                                  cita.estadoCita
+                                )}`}
+                              >
+                                {getEstadoCitaLabel(cita.estadoCita)}
+                              </span>
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded text-xs ${getEstadoCaptacionBadge(
+                                  cita.estadoCierre
+                                )}`}
+                              >
+                                {getEstadoCaptacionLabel(cita.estadoCierre)}
+                              </span>
+                            </div>
+                          </div>
 
-          {/* Nota operativa (solo Admin) */}
-          {isAdmin && (
-            <div className="p-4 bg-[#111A2E] border border-[#1E2D4A] rounded-2xl flex gap-3 text-xs sm:text-sm text-slate-300">
-              <Coins className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-white">Criterio de bonos vs. comisión comercial</p>
-                <p className="mt-0.5 text-slate-400">
-                  En modalidad <strong>Básico + bonos</strong>, únicamente las citas con cierre concretado («Cerrado» o «Liquidado») generan bono efectivo para planilla. En modalidad <strong>Comisión sobre cierre</strong>, el seguimiento y liquidación se gestionan en <em>Operaciones inmobiliarias</em>.
-                </p>
-              </div>
+                          <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-lg p-3 space-y-1 text-xs">
+                            <div className="flex justify-between text-slate-300">
+                              <span>Registro:</span>
+                              <span className="font-bold tabular-nums">
+                                {formatToDDMMYYYY(cita.fechaLlamada)} {cita.horaLlamada || ''}
+                              </span>
+                            </div>
+                            <div className="flex justify-between text-slate-200">
+                              <span>Cita:</span>
+                              <span className="font-bold tabular-nums">
+                                {cita.fechaCita
+                                  ? `${formatToDDMMYYYY(cita.fechaCita)} ${cita.horaCita || ''}`
+                                  : 'Sin programar'}
+                              </span>
+                            </div>
+                            <div className="flex justify-between text-slate-300">
+                              <span>Inmueble:</span>
+                              <span className="text-emerald-300 font-bold">
+                                {cita.distritoPropiedad || '--'} · {cita.tipoPropiedad} · {cita.tipoOperacion}
+                              </span>
+                            </div>
+                            {motivo && (
+                              <div className="flex justify-between text-rose-300 pt-1 border-t border-[#1E2D4A]">
+                                <span>Motivo cancelación:</span>
+                                <span className="font-bold">{motivo}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-[#1E2D4A]">
+                            {onPromoteCitaToOperacion && rowModalidad === 'COMISION_CIERRE' && (
+                              <button
+                                type="button"
+                                onClick={() => onPromoteCitaToOperacion(cita)}
+                                className="px-3 py-1.5 bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Briefcase className="w-3.5 h-3.5" />
+                                {operaciones.some((o) => o.citaId === cita.id)
+                                  ? 'Ver operación'
+                                  : 'Operación'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setViewingCita(cita);
+                                setViewModalTab('detalle');
+                              }}
+                              className="px-3 py-1.5 bg-[#0B1120] border border-[#2A3B5C] text-slate-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Ver
+                            </button>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => handleEdit(cita)}
+                                className="px-3 py-1.5 bg-[#0B1120] border border-[#2A3B5C] text-sky-300 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                                Editar
+                              </button>
+                            )}
+                            {canDelete && (isAdmin || cita.estadoCierre !== EstadoCierre.LIQUIDADO) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSoftDeleteTarget(cita);
+                                  setSoftDeleteMotivo('');
+                                }}
+                                className="px-3 py-1.5 bg-[#0B1120] border border-[#2A3B5C] text-rose-300 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Eliminar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Vista escritorio (>= lg): tabla full-width con cabecera fija y columna Acciones fija a la derecha */}
+                  <div className="hidden lg:block overflow-x-auto max-h-[68vh]">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="sticky top-0 z-20">
+                        <tr className="bg-[#0B1120] border-b border-[#1E2D4A] text-slate-300 text-xs font-bold">
+                          {visibleColumns.map((col) => (
+                            <th
+                              key={col.id}
+                              className={`py-3 px-3 whitespace-nowrap ${WIDTH_CLASS_MAP[col.width]}`}
+                            >
+                              {col.label}
+                            </th>
+                          ))}
+                          <th className="py-3 px-3 text-right sticky right-0 z-30 bg-[#0B1120] border-l border-[#1E2D4A] shadow-[-8px_0_12px_-6px_rgba(0,0,0,0.65)] min-w-[175px]">
+                            Acciones
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1E2D4A]/70 text-xs text-slate-300">
+                        {paginatedCitas.map((cita) => {
+                          const rowModalidad =
+                            cita.modalidadOrigen ||
+                            getEffectiveModalidad(
+                              asistentes.find((a) => a.id === cita.asistenteId)
+                            );
+                          const isCommercialRow = rowModalidad === 'COMISION_CIERRE';
+                          const linkedOp = operaciones.find((o) => o.citaId === cita.id);
+                          const canDeleteRow =
+                            canDelete && (isAdmin || cita.estadoCierre !== EstadoCierre.LIQUIDADO);
+
+                          return (
+                            <tr
+                              key={cita.id}
+                              className="group transition-colors hover:bg-[#1E2D4A]/35"
+                              id={`cita_row_${cita.id}`}
+                            >
+                              {visibleColumns.map((col) => (
+                                <td
+                                  key={col.id}
+                                  className={`py-2.5 px-3 align-middle ${WIDTH_CLASS_MAP[col.width]}`}
+                                >
+                                  {renderCell(cita, col)}
+                                </td>
+                              ))}
+
+                              {/* Columna Acciones permanente y fija */}
+                              <td className="py-2.5 px-3 text-right align-middle sticky right-0 z-10 bg-[#111A2E] group-hover:bg-[#192642] border-l border-[#1E2D4A] shadow-[-8px_0_12px_-6px_rgba(0,0,0,0.65)] whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  {onPromoteCitaToOperacion && isCommercialRow && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onPromoteCitaToOperacion(cita)}
+                                      title={
+                                        linkedOp
+                                          ? 'Abrir operación comercial'
+                                          : 'Crear operación comercial'
+                                      }
+                                      className="p-1.5 bg-emerald-950/50 hover:bg-emerald-900/60 border border-emerald-500/40 text-emerald-300 rounded-lg cursor-pointer"
+                                    >
+                                      <Briefcase className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setViewingCita(cita);
+                                      setViewModalTab('detalle');
+                                    }}
+                                    title="Ver detalle e historial"
+                                    className="px-2 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                    Ver
+                                  </button>
+
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEdit(cita)}
+                                      title="Editar registro"
+                                      className="px-2 py-1.5 bg-[#0B1120] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-sky-300 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Edit className="w-3.5 h-3.5" />
+                                      Editar
+                                    </button>
+                                  )}
+
+                                  {canDeleteRow && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSoftDeleteTarget(cita);
+                                        setSoftDeleteMotivo('');
+                                      }}
+                                      title="Enviar a papelera"
+                                      className="p-1.5 bg-[#0B1120] hover:bg-rose-950/60 border border-[#2A3B5C] hover:border-rose-500/40 text-rose-300 rounded-lg cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Paginación */}
+                  <div className="px-4 py-3 bg-[#0B1120] border-t border-[#1E2D4A] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
+                    <div className="flex items-center gap-2 tabular-nums">
+                      <span>
+                        Mostrando{' '}
+                        <strong className="text-white">
+                          {(safePage - 1) * pageSize + 1}–
+                          {Math.min(safePage * pageSize, sortedCitas.length)}
+                        </strong>{' '}
+                        de <strong className="text-white">{sortedCitas.length}</strong>
+                      </span>
+                      <select
+                        value={pageSize}
+                        onChange={(e) => setPageSize(Number(e.target.value))}
+                        aria-label="Registros por página"
+                        className="py-1 px-2 bg-[#111A2E] border border-[#2A3B5C] rounded text-xs text-white"
+                      >
+                        <option value={25}>25 / pág.</option>
+                        <option value={50}>50 / pág.</option>
+                        <option value={100}>100 / pág.</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="p-1.5 bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-slate-200 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="px-2 tabular-nums">
+                        Página <strong className="text-white">{safePage}</strong> de {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        className="p-1.5 bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-slate-200 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* Visor de Detalles (Solo Lectura) */}
-      {viewingCita && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#111A2E] w-full max-w-2xl rounded-2xl shadow-2xl border border-[#1E2D4A] overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="bg-[#0B1120] px-5 py-4 text-white flex justify-between items-center shrink-0 border-b border-[#1E2D4A]">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-[#16223B] rounded-xl text-sky-400">
-                  <Eye className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base text-white">Detalle del registro</h3>
-                  <p className="text-xs text-slate-400">Consulta completa del historial del prospecto</p>
-                </div>
+      {/* MODAL CONFIGURADOR DE COLUMNAS (Sección 5.4) */}
+      {columnsModalOpen && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl max-w-lg w-full border border-[#1E2D4A] shadow-2xl overflow-hidden animate-fade-in">
+            <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A] flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-sky-400" />
+                  Configurar columnas de Registros
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Elija visibilidad, orden y ancho. La columna «Acciones» siempre permanece visible.
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setViewingCita(null)}
-                className="p-1.5 hover:bg-[#1E2D4A] rounded-lg text-slate-400 hover:text-white transition-colors cursor-pointer"
-                aria-label="Cerrar visor"
+                onClick={() => setColumnsModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 space-y-5 overflow-y-auto text-sm text-slate-300">
-              <div className={`grid grid-cols-2 ${isAdmin ? 'sm:grid-cols-3' : ''} gap-3 bg-[#0B1120] p-4 rounded-xl border border-[#1E2D4A]`}>
-                <div>
-                  <span className="text-xs font-bold text-slate-400 block mb-1">Estado de cita</span>
-                  <span
-                    className={`inline-flex px-2.5 py-1 rounded text-xs font-bold ${getCitaBadge(
-                      viewingCita.estadoCita
-                    )}`}
+            <div className="p-4 max-h-[60vh] overflow-y-auto divide-y divide-[#1E2D4A]">
+              {columnsConfig
+                .filter((col) => !col.adminOnly || isAdmin)
+                .map((col, idx, arr) => (
+                  <div
+                    key={col.id}
+                    className="py-2.5 flex items-center justify-between gap-2 text-xs"
                   >
-                    {getCitaLabel(viewingCita.estadoCita)}
-                  </span>
-                </div>
-
-                <div>
-                  <span className="text-xs font-bold text-slate-400 block mb-1">Estado de cierre</span>
-                  <span
-                    className={`inline-flex px-2.5 py-1 rounded text-xs ${getCierreBadge(
-                      viewingCita.estadoCierre
-                    )}`}
-                  >
-                    {getCierreLabel(viewingCita.estadoCierre)}
-                  </span>
-                </div>
-
-                {isAdmin && (
-                  <div>
-                    <span className="text-xs font-bold text-slate-400 block mb-1">
-                      {viewingCita.modalidadOrigen === 'COMISION_CIERRE'
-                        ? 'Modalidad'
-                        : viewingCita.estadoCierre === EstadoCierre.CERRADO ||
-                          viewingCita.estadoCierre === EstadoCierre.LIQUIDADO
-                        ? 'Bono generado'
-                        : 'Bono estimado'}
-                    </span>
-                    {viewingCita.modalidadOrigen === 'COMISION_CIERRE' ? (
-                      <span className="font-bold text-emerald-400 text-sm block">
-                        Comisión s/ cierre
+                    <label className="flex items-center gap-2.5 cursor-pointer flex-1">
+                      <input
+                        type="checkbox"
+                        checked={col.visible}
+                        onChange={() => toggleColumnVisibility(col.id)}
+                        className="rounded accent-[#004CE6] w-4 h-4"
+                      />
+                      <span className={col.visible ? 'text-white font-bold' : 'text-slate-400'}>
+                        {col.label}
                       </span>
-                    ) : (
-                      <span className="font-bold text-sky-400 text-base block tabular-nums">
-                        {formatPEN(viewingCita.montoBono)}
+                    </label>
+
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={col.width}
+                        onChange={(e) =>
+                          cycleColumnWidth(col.id, e.target.value as ColumnWidthPreset)
+                        }
+                        className="py-1 px-2 text-[11px] bg-[#0B1120] border border-[#2A3B5C] rounded text-slate-200"
+                      >
+                        <option value="compacta">Compacta</option>
+                        <option value="normal">Normal</option>
+                        <option value="amplia">Amplia</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveColumn(col.id, -1)}
+                        className="p-1 bg-[#0B1120] border border-[#2A3B5C] rounded text-slate-300 disabled:opacity-30 cursor-pointer"
+                        title="Subir columna"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === arr.length - 1}
+                        onClick={() => moveColumn(col.id, 1)}
+                        className="p-1 bg-[#0B1120] border border-[#2A3B5C] rounded text-slate-300 disabled:opacity-30 cursor-pointer"
+                        title="Bajar columna"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="px-5 py-3.5 bg-[#0B1120] border-t border-[#1E2D4A] flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setColumnsConfig(DEFAULT_COLUMNS)}
+                className="text-xs font-bold text-sky-400 hover:text-sky-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restablecer predeterminadas
+              </button>
+              <button
+                type="button"
+                onClick={() => setColumnsModalOpen(false)}
+                className="px-4 py-2 bg-[#004CE6] hover:bg-[#003EC2] text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL VER REGISTRO + HISTORIAL DE CAMBIOS (Secciones 5.3 y 6) */}
+      {viewingCita && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl max-w-2xl w-full border border-[#1E2D4A] shadow-2xl overflow-hidden animate-fade-in max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A] flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  {viewingCita.clienteNombre || 'Propietario sin nombre'}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                  {viewingCita.clienteCelular} · {viewingCita.asistenteNombre} ·{' '}
+                  {viewingCita.distritoPropiedad || 'Sin distrito'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingCita(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Selector de pestaña interna: Detalle vs Historial */}
+            <div className="px-5 pt-3 bg-[#0B1120] border-b border-[#1E2D4A] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setViewModalTab('detalle')}
+                  className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                    viewModalTab === 'detalle'
+                      ? 'border-[#004CE6] text-white'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Detalle del registro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewModalTab('historial')}
+                  className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                    viewModalTab === 'historial'
+                      ? 'border-[#004CE6] text-white'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5 text-sky-400" />
+                  Historial de cambios ({viewingCita.historialCambios?.length || 0})
+                </button>
+              </div>
+
+              {viewModalTab === 'historial' && (
+                <button
+                  type="button"
+                  onClick={() => exportHistorialCitaToExcel(viewingCita)}
+                  className="mb-1.5 px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  Exportar Excel
+                </button>
+              )}
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+              {viewModalTab === 'detalle' ? (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    <span
+                      className={`inline-flex px-2.5 py-1 rounded font-bold ${getEstadoCitaBadge(
+                        viewingCita.estadoCita
+                      )}`}
+                    >
+                      Estado cita: {getEstadoCitaLabel(viewingCita.estadoCita)}
+                    </span>
+                    <span
+                      className={`inline-flex px-2.5 py-1 rounded ${getEstadoCaptacionBadge(
+                        viewingCita.estadoCierre
+                      )}`}
+                    >
+                      Captación: {getEstadoCaptacionLabel(viewingCita.estadoCierre)}
+                    </span>
+                    {viewingCita.eliminado && (
+                      <span className="inline-flex px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold">
+                        En papelera
                       </span>
                     )}
                   </div>
-                )}
-              </div>
 
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold text-slate-300 flex items-center gap-1.5 border-b border-[#1E2D4A] pb-1.5">
-                  <User className="w-4 h-4 text-sky-400" />
-                  Contacto y colaborador
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0B1120]/70 p-3.5 rounded-xl border border-[#1E2D4A]">
-                  <div>
-                    <span className="text-xs text-slate-400 block">Nombre del cliente</span>
-                    <span className="text-sm font-bold text-white block">
-                      {viewingCita.clienteNombre || 'No registrado'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-400 block">Celular de contacto</span>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-sm font-bold tabular-nums text-white">
-                        {viewingCita.clienteCelular || 'Sin teléfono'}
-                      </span>
-                      {viewingCita.clienteCelular && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-4">
+                    <div>
+                      <span className="text-slate-400 block">Colaborador responsable</span>
+                      <strong className="text-white">{viewingCita.asistenteNombre}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Teléfono de contacto</span>
+                      <strong className="text-white tabular-nums">{viewingCita.clienteCelular}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Distrito / Inmueble</span>
+                      <strong className="text-emerald-300">
+                        {viewingCita.distritoPropiedad || '--'} · {viewingCita.tipoPropiedad} ({viewingCita.tipoOperacion})
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Código de inmueble</span>
+                      <strong className="text-white">{viewingCita.codigoInmueble || '—'}</strong>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-slate-400 block">Dirección o referencia</span>
+                      <strong className="text-slate-200">
+                        {viewingCita.direccionPropiedad || 'No registrada'}
+                      </strong>
+                      {viewingCita.direccionPropiedad && (
                         <a
-                          href={`https://wa.me/51${viewingCita.clienteCelular.replace(/\D/g, '')}`}
+                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                            `${viewingCita.direccionPropiedad}, ${viewingCita.distritoPropiedad || 'Lima'}, Perú`
+                          )}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300 bg-emerald-950/50 hover:bg-emerald-900/60 px-2 py-0.5 rounded border border-emerald-500/30 transition-colors"
+                          className="ml-2 inline-flex items-center gap-1 text-sky-400 hover:underline"
                         >
-                          WhatsApp
-                          <ExternalLink className="w-3 h-3" />
+                          Ver en mapa <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
                     </div>
+                    {viewingCita.enlaceAnuncio && (
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-400 block">Enlace del anuncio</span>
+                        <a
+                          href={
+                            viewingCita.enlaceAnuncio.startsWith('http')
+                              ? viewingCita.enlaceAnuncio
+                              : `https://${viewingCita.enlaceAnuncio}`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sky-400 hover:underline break-all"
+                        >
+                          {viewingCita.enlaceAnuncio}
+                        </a>
+                      </div>
+                    )}
+                    <div>
+                      <span className="text-slate-400 block">Fecha / Hora de registro</span>
+                      <strong className="text-white tabular-nums">
+                        {formatToDDMMYYYY(viewingCita.fechaLlamada)} {viewingCita.horaLlamada || ''}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Fecha / Hora de cita</span>
+                      <strong className="text-white tabular-nums">
+                        {viewingCita.fechaCita
+                          ? `${formatToDDMMYYYY(viewingCita.fechaCita)} ${viewingCita.horaCita || ''}`
+                          : 'Sin programar'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Próximo seguimiento</span>
+                      <strong className="text-amber-300 tabular-nums">
+                        {viewingCita.fechaNuevaLlamada
+                          ? formatToDDMMYYYY(viewingCita.fechaNuevaLlamada)
+                          : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Fecha de cierre</span>
+                      <strong className="text-emerald-300 tabular-nums">
+                        {viewingCita.fechaCierre ? formatToDDMMYYYY(viewingCita.fechaCierre) : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Intentos / Contacto efectivo</span>
+                      <strong className="text-slate-200 tabular-nums">
+                        {typeof viewingCita.intentosContacto === 'number'
+                          ? `${viewingCita.intentosContacto} intento(s)`
+                          : 'Sin registro'}{' '}
+                        · {viewingCita.contactoEfectivo ? 'Efectivo' : 'No confirmado'}
+                      </strong>
+                    </div>
+                    {isAdmin && viewingCita.modalidadOrigen !== 'COMISION_CIERRE' && (
+                      <div>
+                        <span className="text-slate-400 block">Bono configurado</span>
+                        <strong className="text-sky-300 tabular-nums">
+                          {formatPEN(viewingCita.montoBono)}
+                        </strong>
+                      </div>
+                    )}
+                    <div className="sm:col-span-2 border-t border-[#1E2D4A] pt-2.5">
+                      <span className="text-slate-400 block">Motivo de cancelación</span>
+                      <strong className="text-rose-200">
+                        {getEffectiveMotivoCancelacion(viewingCita) || 'Ninguno'}
+                      </strong>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-slate-400 block">Observaciones</span>
+                      <p className="text-slate-200 whitespace-pre-wrap mt-0.5">
+                        {viewingCita.notas &&
+                        viewingCita.notas.trim() !== getEffectiveMotivoCancelacion(viewingCita)
+                          ? viewingCita.notas
+                          : 'Sin observaciones registradas.'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-xs text-slate-400 block">Colaborador responsable</span>
-                    <span className="text-sm font-bold text-slate-200">
-                      {asistentes.find((a) => a.id === viewingCita.asistenteId)?.nombreCompleto ||
-                        viewingCita.asistenteNombre ||
-                        'No asignado'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold text-slate-300 flex items-center gap-1.5 border-b border-[#1E2D4A] pb-1.5">
-                  <MapPin className="w-4 h-4 text-sky-400" />
-                  Inmueble y operación
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0B1120]/70 p-3.5 rounded-xl border border-[#1E2D4A]">
-                  <div>
-                    <span className="text-xs text-slate-400 block">Distrito</span>
-                    <span className="text-sm font-bold text-white block">
-                      {viewingCita.distritoPropiedad || 'No especificado'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-400 block">Tipo y operación</span>
-                    <span className="text-sm font-bold text-white block">
-                      {viewingCita.tipoPropiedad} ·{' '}
-                      <span className="text-sky-400">{viewingCita.tipoOperacion}</span>
-                    </span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-xs text-slate-400 block">Dirección</span>
-                    <span className="text-sm text-slate-200 block">
-                      {viewingCita.direccionPropiedad || 'Sin dirección especificada'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold text-slate-300 flex items-center gap-1.5 border-b border-[#1E2D4A] pb-1.5">
-                  <Calendar className="w-4 h-4 text-sky-400" />
-                  Fechas de gestión
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#0B1120]/70 p-3.5 rounded-xl border border-[#1E2D4A]">
-                  <div>
-                    <span className="text-xs text-slate-400 block">Fecha de llamada</span>
-                    <span className="text-xs font-bold text-slate-200 block tabular-nums mt-0.5">
-                      {viewingCita.fechaLlamada ? formatToDDMMYYYY(viewingCita.fechaLlamada) : 'Sin fecha'}{' '}
-                      {viewingCita.horaLlamada ? `(${viewingCita.horaLlamada})` : ''}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-400 block">Fecha de cita</span>
-                    <span className="text-xs font-bold text-slate-200 block tabular-nums mt-0.5">
-                      {viewingCita.fechaCita
-                        ? `${formatToDDMMYYYY(viewingCita.fechaCita)} ${
-                            viewingCita.horaCita ? `(${viewingCita.horaCita})` : ''
-                          }`
-                        : 'Sin cita agendada'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-400 block">Próxima re-llamada</span>
-                    <span className="text-xs font-bold text-slate-200 block tabular-nums mt-0.5">
-                      {viewingCita.fechaNuevaLlamada
-                        ? formatToDDMMYYYY(viewingCita.fechaNuevaLlamada)
-                        : 'No requerida'}
-                    </span>
-                  </div>
-                  {viewingCita.fechaCierre && (
-                    <div className="sm:col-span-3 pt-2 border-t border-[#1E2D4A]">
-                      <span className="text-xs text-slate-400 block">Fecha de cierre comercial</span>
-                      <span className="text-xs font-bold text-emerald-400 tabular-nums">
-                        {formatToDDMMYYYY(viewingCita.fechaCierre)}
-                      </span>
+                </>
+              ) : (
+                /* HISTORIAL DE CAMBIOS (solo lectura, no editable manualmente) */
+                <div className="space-y-2.5">
+                  <p className="text-[11px] text-slate-400">
+                    Registro automático de trazabilidad. Los eventos se registran a partir de la activación de esta funcionalidad y no pueden editarse manualmente.
+                  </p>
+                  {!viewingCita.historialCambios || viewingCita.historialCambios.length === 0 ? (
+                    <div className="p-6 bg-[#0B1120] border border-[#1E2D4A] rounded-xl text-center text-slate-400">
+                      Este registro histórico aún no cuenta con eventos posteriores registrados en el historial automático.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {[...viewingCita.historialCambios]
+                        .sort((a, b) => b.fecha.localeCompare(a.fecha))
+                        .map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="p-3 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[10px] font-bold">
+                                  {entry.accion}
+                                </span>
+                                <span className="font-bold text-white">{entry.usuario}</span>
+                                <span className="text-[10px] text-slate-400">({entry.rol})</span>
+                              </div>
+                              <span className="text-[11px] text-slate-400 tabular-nums">
+                                {new Date(entry.fecha).toLocaleString('es-PE')}
+                              </span>
+                            </div>
+                            {entry.campo && (
+                              <p className="text-slate-300">
+                                <strong className="text-slate-200">{entry.campo}:</strong>{' '}
+                                <span className="text-rose-300 line-through">
+                                  {entry.valorAnterior || '--'}
+                                </span>{' '}
+                                → <span className="text-emerald-300 font-bold">{entry.valorNuevo || '--'}</span>
+                              </p>
+                            )}
+                            {entry.detalle && <p className="text-slate-300">{entry.detalle}</p>}
+                          </div>
+                        ))}
                     </div>
                   )}
                 </div>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold text-slate-300 flex items-center gap-1.5 border-b border-[#1E2D4A] pb-1.5">
-                  <FileText className="w-4 h-4 text-sky-400" />
-                  Motivo de seguimiento
-                </h4>
-                <div className="bg-[#0B1120]/70 p-3.5 rounded-xl border border-[#1E2D4A]">
-                  {viewingCita.notas ? (
-                    <span className="inline-block bg-[#16223B] px-3 py-1 rounded-lg border border-[#2A3B5C] text-xs font-bold text-slate-200">
-                      {viewingCita.notas}
-                    </span>
-                  ) : (
-                    <span className="text-slate-500 italic text-xs">
-                      Sin motivo u observaciones registradas.
-                    </span>
-                  )}
-                </div>
-              </div>
+              )}
             </div>
 
-            <div className="px-5 py-4 bg-[#0B1120] border-t border-[#1E2D4A] flex justify-between items-center shrink-0">
-              <span className="text-xs text-slate-400 tabular-nums">
-                Registro #{viewingCita.id.slice(0, 8)}
-              </span>
+            <div className="px-5 py-3.5 bg-[#0B1120] border-t border-[#1E2D4A] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && !viewingCita.eliminado && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewingCita;
+                        setViewingCita(null);
+                        setSoftDeleteTarget(target);
+                        setSoftDeleteMotivo('');
+                      }}
+                      className="px-3 py-2 bg-amber-600/15 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Enviar a papelera
+                    </button>
+                    {onHardDeleteCita && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = viewingCita;
+                          setViewingCita(null);
+                          setHardDeleteTarget(target);
+                        }}
+                        className="px-3 py-2 bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Eliminar definitivamente
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
               <div className="flex items-center gap-2">
-                {canEdit && (
+                {canEdit && !viewingCita.eliminado && (
                   <button
                     type="button"
                     onClick={() => {
-                      const toEdit = viewingCita;
+                      const target = viewingCita;
                       setViewingCita(null);
-                      handleEdit(toEdit);
+                      handleEdit(target);
                     }}
-                    className="px-3.5 py-2 bg-[#16223B] border border-[#2A3B5C] hover:bg-[#1E2D4A] text-slate-200 text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-3.5 py-2 bg-[#004CE6] hover:bg-[#003EC2] text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Edit className="w-3.5 h-3.5 text-sky-400" />
-                    Editar
+                    <Edit className="w-3.5 h-3.5" />
+                    Editar registro
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setViewingCita(null)}
-                  className="px-4 py-2 bg-[#004CE6] hover:bg-[#003EC2] text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+                  className="px-3.5 py-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 rounded-lg text-xs font-bold cursor-pointer"
                 >
                   Cerrar
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CONFIRMACIÓN DE ENVÍO A PAPELERA (Soft Delete) */}
+      {softDeleteTarget && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl max-w-md w-full border border-[#1E2D4A] shadow-2xl overflow-hidden animate-fade-in">
+            <div className="p-5 space-y-3">
+              <div className="w-10 h-10 bg-rose-500/15 border border-rose-500/35 rounded-xl flex items-center justify-center text-rose-400">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-bold text-white text-sm">Enviar registro a la papelera</h4>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  El registro de{' '}
+                  <strong className="text-white">
+                    {softDeleteTarget.clienteNombre || softDeleteTarget.clienteCelular}
+                  </strong>{' '}
+                  dejará de mostrarse en Registros, Calendario y estadísticas. El administrador podrá restaurarlo en cualquier momento desde la Papelera.
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Motivo de eliminación (opcional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ej. Registro ingresado por error, prueba, propietario duplicado..."
+                  value={softDeleteMotivo}
+                  onChange={(e) => setSoftDeleteMotivo(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white focus:outline-none focus:border-rose-400"
+                />
+              </div>
+            </div>
+            <div className="bg-[#0B1120] px-5 py-3.5 border-t border-[#1E2D4A] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSoftDeleteTarget(null)}
+                className="px-3.5 py-2 text-xs font-bold text-slate-200 bg-[#16223B] border border-[#2A3B5C] rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSoftDelete}
+                className="px-3.5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
+              >
+                Enviar a papelera
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL ADVERTENCIA AL RESTAURAR DUPLICADO */}
+      {restoreWarning && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl max-w-md w-full border border-amber-500/40 shadow-2xl overflow-hidden">
+            <div className="p-5 space-y-2.5">
+              <h4 className="font-bold text-amber-300 text-sm flex items-center gap-2">
+                <AlertCircle className="w-4 h-4" />
+                Coincidencia detectada al restaurar
+              </h4>
+              <p className="text-xs text-slate-200 leading-relaxed">{restoreWarning.msg}</p>
+            </div>
+            <div className="bg-[#0B1120] px-5 py-3.5 border-t border-[#1E2D4A] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRestoreWarning(null)}
+                className="px-3.5 py-2 text-xs font-bold text-slate-200 bg-[#16223B] border border-[#2A3B5C] rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (onRestoreCita) await onRestoreCita(restoreWarning.cita);
+                  setRestoreWarning(null);
+                  setSuccessMsg('Registro restaurado desde la papelera.');
+                  setTimeout(() => setSuccessMsg(''), 3500);
+                }}
+                className="px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg cursor-pointer"
+              >
+                Restaurar igualmente
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL ELIMINACIÓN DEFINITIVA DESDE PAPELERA (SOLO ADMIN) */}
+      {hardDeleteTarget && isAdmin && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl max-w-md w-full border border-rose-500/40 shadow-2xl overflow-hidden">
+            <div className="p-5 space-y-2.5">
+              <h4 className="font-bold text-rose-300 text-sm flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4" />
+                Confirmar eliminación definitiva
+              </h4>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                Esta acción eliminará permanentemente el registro de{' '}
+                <strong className="text-white">
+                  {hardDeleteTarget.clienteNombre || hardDeleteTarget.clienteCelular}
+                </strong>{' '}
+                y su historial. Esta operación no se puede deshacer.
+              </p>
+            </div>
+            <div className="bg-[#0B1120] px-5 py-3.5 border-t border-[#1E2D4A] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setHardDeleteTarget(null)}
+                className="px-3.5 py-2 text-xs font-bold text-slate-200 bg-[#16223B] border border-[#2A3B5C] rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (onHardDeleteCita) await onHardDeleteCita(hardDeleteTarget);
+                  setHardDeleteTarget(null);
+                  setSuccessMsg('Registro eliminado definitivamente.');
+                  setTimeout(() => setSuccessMsg(''), 3500);
+                }}
+                className="px-3.5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
+              >
+                Eliminar definitivamente
+              </button>
             </div>
           </div>
         </div>

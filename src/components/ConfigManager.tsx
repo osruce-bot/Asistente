@@ -33,12 +33,14 @@ import {
   Mail,
   UserPlus,
   X,
+  Bell,
 } from 'lucide-react';
 import {
   Asistente,
   BovedaAcceso,
   ConfigGeneral,
   RmvHistoryEntry,
+  BasicoProspeccionVersion,
   PermisosAsistente,
   DEFAULT_PERMISOS_ASISTENTE,
   PermisosAsistenteComercial,
@@ -46,10 +48,20 @@ import {
   CondicionComercialVersion,
   DEFAULT_CONDICION_COMERCIAL,
   PerfilAcceso,
+  AlertasConfig,
+  DEFAULT_ALERTAS_CONFIG,
+  DEFAULT_BASICO_PROSPECCION,
+  BONO_ALQUILER_USD,
+  BONO_VENTA_USD,
 } from '../types';
 import { formatPEN } from '../utils/currency';
 import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
 import { getActiveRmvForDate, getEffectiveRmvHistory } from '../utils/payroll';
+import {
+  getActiveBasicoProspeccionForDate,
+  getEffectiveBasicoProspeccionHistory,
+  getEffectiveNewSchemeDate,
+} from '../utils/prospectionBonuses';
 import { getEffectiveModalidad, getModalidadShortLabel } from '../utils/commercial';
 import { formatDisplayUsername, normalizeLoginIdentifier } from '../lib/firebase';
 
@@ -155,7 +167,19 @@ export default function ConfigManager({
 
   const todayStr = getLocalDateString();
 
-  // Sección 1: Historial RMV
+  // Sección 1A: Básico fijo mensual de Prospección (independiente de la RMV)
+  const [fechaVigenciaNuevoEsquema, setFechaVigenciaNuevoEsquema] = useState<string>(() =>
+    getEffectiveNewSchemeDate(config)
+  );
+  const [historialBasicoProsp, setHistorialBasicoProsp] = useState<BasicoProspeccionVersion[]>(() =>
+    getEffectiveBasicoProspeccionHistory(config)
+  );
+  const [newBasicoMonto, setNewBasicoMonto] = useState<string>('');
+  const [newBasicoFecha, setNewBasicoFecha] = useState<string>(todayStr);
+  const [newBasicoObs, setNewBasicoObs] = useState<string>('');
+  const [basicoError, setBasicoError] = useState<string>('');
+
+  // Sección 1B: Historial RMV (solo referencia histórica de periodos anteriores)
   const [historialRmv, setHistorialRmv] = useState<RmvHistoryEntry[]>(() =>
     getEffectiveRmvHistory(config)
   );
@@ -164,7 +188,13 @@ export default function ConfigManager({
   const [newRmvObs, setNewRmvObs] = useState<string>('');
   const [rmvError, setRmvError] = useState<string>('');
 
-  // Sección 2: Bonos (BASICO_BONOS)
+  // Sección 2: Bonos USD de prospección (nuevo esquema) + referencia histórica PEN
+  const [bonoAlquilerUsd, setBonoAlquilerUsd] = useState<number>(
+    config.bonoAlquilerUsd ?? BONO_ALQUILER_USD
+  );
+  const [bonoVentaUsd, setBonoVentaUsd] = useState<number>(
+    config.bonoVentaUsd ?? BONO_VENTA_USD
+  );
   const [bonoVenta, setBonoVenta] = useState(config.bonoVentaPredeterminado);
   const [bonoAlquiler, setBonoAlquiler] = useState(config.bonoAlquilerPredeterminado);
 
@@ -195,6 +225,12 @@ export default function ConfigManager({
     config.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo'
   );
   const [rucEmpresa, setRucEmpresa] = useState(config.rucEmpresa || '10077932823');
+
+  // Sección 7: Plazos de alertas de seguimiento
+  const [alertasConfig, setAlertasConfig] = useState<AlertasConfig>(() => ({
+    ...DEFAULT_ALERTAS_CONFIG,
+    ...(config.alertasConfig || {}),
+  }));
 
   // Migración y estados
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
@@ -234,6 +270,10 @@ export default function ConfigManager({
   const [showModalMasterPass, setShowModalMasterPass] = useState(false);
 
   useEffect(() => {
+    setFechaVigenciaNuevoEsquema(getEffectiveNewSchemeDate(config));
+    setHistorialBasicoProsp(getEffectiveBasicoProspeccionHistory(config));
+    setBonoAlquilerUsd(config.bonoAlquilerUsd ?? BONO_ALQUILER_USD);
+    setBonoVentaUsd(config.bonoVentaUsd ?? BONO_VENTA_USD);
     setHistorialRmv(getEffectiveRmvHistory(config));
     setBonoVenta(config.bonoVentaPredeterminado);
     setBonoAlquiler(config.bonoAlquilerPredeterminado);
@@ -252,7 +292,34 @@ export default function ConfigManager({
     });
     setNombreEmpresa(config.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo');
     setRucEmpresa(config.rucEmpresa || '10077932823');
+    setAlertasConfig({
+      ...DEFAULT_ALERTAS_CONFIG,
+      ...(config.alertasConfig || {}),
+    });
   }, [config]);
+
+  const sortedBasicoHistory = useMemo(
+    () =>
+      [...historialBasicoProsp].sort((a, b) => {
+        const cmp = a.fechaVigencia.localeCompare(b.fechaVigencia);
+        if (cmp !== 0) return cmp;
+        return (a.fechaRegistro || '').localeCompare(b.fechaRegistro || '');
+      }),
+    [historialBasicoProsp]
+  );
+
+  const currentEffectiveBasicoProsp = useMemo(
+    () =>
+      getActiveBasicoProspeccionForDate(
+        {
+          ...config,
+          historialBasicoProspeccion: sortedBasicoHistory,
+          fechaVigenciaNuevoEsquemaProspeccion: fechaVigenciaNuevoEsquema,
+        },
+        todayStr
+      ),
+    [config, sortedBasicoHistory, fechaVigenciaNuevoEsquema, todayStr]
+  );
 
   const sortedHistory = useMemo(
     () =>
@@ -563,6 +630,30 @@ export default function ConfigManager({
     }
   };
 
+  const handleAddBasicoProspEntry = () => {
+    setBasicoError('');
+    const montoNum = parseFloat(newBasicoMonto);
+    if (!Number.isFinite(montoNum) || montoNum <= 0) {
+      setBasicoError('Ingrese un sueldo básico fijo válido mayor a cero.');
+      return;
+    }
+    if (!newBasicoFecha) {
+      setBasicoError('Seleccione la fecha de vigencia.');
+      return;
+    }
+    const entry: BasicoProspeccionVersion = {
+      id: `basico-prosp-${Date.now()}`,
+      monto: Math.round(montoNum * 100) / 100,
+      fechaVigencia: newBasicoFecha,
+      usuario: 'Administrador',
+      observacion: newBasicoObs.trim() || 'Actualización manual de sueldo básico fijo prospección',
+      fechaRegistro: new Date().toISOString(),
+    };
+    setHistorialBasicoProsp([...sortedBasicoHistory, entry]);
+    setNewBasicoMonto('');
+    setNewBasicoObs('');
+  };
+
   const handleAddRmvEntry = () => {
     setRmvError('');
     const montoNum = parseFloat(newRmvMonto);
@@ -579,7 +670,7 @@ export default function ConfigManager({
       id: `rmv-${Date.now()}`,
       monto: Math.round(montoNum * 100) / 100,
       fechaVigencia: newRmvFecha,
-      observacion: newRmvObs.trim() || 'Actualización de RMV',
+      observacion: newRmvObs.trim() || 'Actualización de RMV (referencia histórica)',
       fechaRegistro: new Date().toISOString(),
     };
 
@@ -615,6 +706,11 @@ export default function ConfigManager({
   const handleSaveConfirmed = async () => {
     await onSaveConfig({
       ...config,
+      basicoProspeccionVigente: currentEffectiveBasicoProsp,
+      fechaVigenciaNuevoEsquemaProspeccion: fechaVigenciaNuevoEsquema || todayStr,
+      historialBasicoProspeccion: sortedBasicoHistory,
+      bonoAlquilerUsd: Math.max(0, Number(bonoAlquilerUsd) || BONO_ALQUILER_USD),
+      bonoVentaUsd: Math.max(0, Number(bonoVentaUsd) || BONO_VENTA_USD),
       rmvVigente: currentEffectiveRmv,
       bonoVentaPredeterminado: Number(bonoVenta),
       bonoAlquilerPredeterminado: Number(bonoAlquiler),
@@ -624,6 +720,11 @@ export default function ConfigManager({
       permisosAsistenteComercial: permisosComercial,
       nombreEmpresa: nombreEmpresa.trim() || 'Oscar Russo · RE/MAX Power Expo',
       rucEmpresa: rucEmpresa.trim() || '10077932823',
+      alertasConfig: {
+        diasSinActividad: Math.max(1, Math.min(90, Math.round(Number(alertasConfig.diasSinActividad) || 7))),
+        diasCitaProxima: Math.max(0, Math.min(30, Math.round(Number(alertasConfig.diasCitaProxima) || 2))),
+        diasSeguimientoProximo: Math.max(0, Math.min(30, Math.round(Number(alertasConfig.diasSeguimientoProximo) || 1))),
+      },
     });
 
     setConfirmSaveOpen(false);
@@ -771,71 +872,88 @@ export default function ConfigManager({
         }}
         className="space-y-6"
       >
-        {/* SECCIÓN 1: Historial de Remuneración Mínima Vital (RMV) */}
+        {/* SECCIÓN 1: Sueldo Básico Fijo de Asistente de Prospección (Independiente de la RMV) */}
         <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
           <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A] flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Coins className="w-4 h-4 text-sky-400" />
-                1. Historial de Remuneración Mínima Vital (RMV · Básico + bonos)
+                1. Remuneración fija mensual — Asistente de Prospección (Independiente de la RMV)
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Registre cada variación con su fecha de vigencia sin sobrescribir valores históricos.
+                Sueldo básico fijo de S/ 1,500.00 mensuales. No cambia automáticamente si varía la RMV y no recalcula periodos históricos anteriores.
               </p>
             </div>
             <div className="px-3 py-1.5 bg-emerald-950/50 border border-emerald-500/35 rounded-lg text-xs tabular-nums">
-              <span className="text-emerald-300">RMV vigente hoy: </span>
-              <strong className="text-white">{formatPEN(currentEffectiveRmv)}</strong>
+              <span className="text-emerald-300">Básico fijo vigente hoy: </span>
+              <strong className="text-white">{formatPEN(currentEffectiveBasicoProsp)}</strong>
             </div>
           </div>
 
           <div className="p-5 space-y-4">
-            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-3">
-              <p className="text-xs font-bold text-slate-200">Registrar nueva variación de RMV</p>
+            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="space-y-1 flex-1">
+                <label className="block text-xs font-bold text-slate-200">
+                  Fecha de inicio de vigencia del nuevo esquema (S/ 1,500 + Bonos US$ 50 / US$ 100)
+                </label>
+                <p className="text-[11px] text-slate-400">
+                  Los periodos anteriores a esta fecha conservan intactos sus cálculos históricos y liquidaciones pagadas.
+                </p>
+              </div>
+              <input
+                type="date"
+                value={fechaVigenciaNuevoEsquema}
+                onChange={(e) => setFechaVigenciaNuevoEsquema(e.target.value)}
+                className="px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums focus:outline-none focus:border-sky-400"
+              />
+            </div>
 
-              {rmvError && (
+            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-3">
+              <p className="text-xs font-bold text-slate-200">
+                Registrar modificación manual futura del sueldo básico fijo de prospección
+              </p>
+              {basicoError && (
                 <div className="p-2.5 bg-rose-950/40 border border-rose-500/40 rounded-lg text-rose-200 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span>{rmvError}</span>
+                  <span>{basicoError}</span>
                 </div>
               )}
-
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                 <div className="sm:col-span-3">
-                  <label className="block text-xs text-slate-400 mb-1">Importe RMV (S/)</label>
+                  <label className="block text-xs text-slate-400 mb-1">Sueldo fijo (S/)</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
-                    placeholder="Ej. 1200.00"
-                    value={newRmvMonto}
-                    onChange={(e) => setNewRmvMonto(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums focus:outline-none focus:border-sky-400"
+                    placeholder="Ej. 1500.00"
+                    value={newBasicoMonto}
+                    onChange={(e) => setNewBasicoMonto(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums"
                   />
                 </div>
                 <div className="sm:col-span-3">
-                  <label className="block text-xs text-slate-400 mb-1">Inicio de vigencia</label>
+                  <label className="block text-xs text-slate-400 mb-1">Vigencia desde</label>
                   <input
                     type="date"
-                    value={newRmvFecha}
-                    onChange={(e) => setNewRmvFecha(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+                    value={newBasicoFecha}
+                    onChange={(e) => setNewBasicoFecha(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums"
                   />
                 </div>
                 <div className="sm:col-span-4">
-                  <label className="block text-xs text-slate-400 mb-1">Referencia / decreto</label>
+                  <label className="block text-xs text-slate-400 mb-1">Observación</label>
                   <input
                     type="text"
-                    placeholder="Ej. D.S. N° 006-2024-TR"
-                    value={newRmvObs}
-                    onChange={(e) => setNewRmvObs(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white focus:outline-none focus:border-sky-400"
+                    placeholder="Acuerdo administrativo"
+                    value={newBasicoObs}
+                    onChange={(e) => setNewBasicoObs(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
                   />
                 </div>
                 <div className="sm:col-span-2">
                   <button
                     type="button"
-                    onClick={handleAddRmvEntry}
+                    onClick={handleAddBasicoProspEntry}
                     className="w-full py-2 px-3 bg-[#16223B] hover:bg-[#1E2D4A] border border-sky-500/40 text-sky-300 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
@@ -850,44 +968,36 @@ export default function ConfigManager({
                 <thead className="bg-[#0B1120] border-b border-[#1E2D4A] text-slate-300 font-bold">
                   <tr>
                     <th className="px-4 py-2.5">Vigencia desde</th>
-                    <th className="px-4 py-2.5">Importe RMV</th>
+                    <th className="px-4 py-2.5">Básico fijo mensual</th>
                     <th className="px-4 py-2.5">Referencia</th>
                     <th className="px-4 py-2.5 text-right">Estado</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E2D4A]">
-                  {sortedHistory.map((item, idx) => {
+                  {sortedBasicoHistory.map((item, idx) => {
                     const isFuture = item.fechaVigencia > todayStr;
-                    const isLatestPastOrToday =
+                    const isCurrent =
                       !isFuture &&
-                      (idx === sortedHistory.length - 1 ||
-                        sortedHistory[idx + 1].fechaVigencia > todayStr);
-
+                      (idx === sortedBasicoHistory.length - 1 ||
+                        sortedBasicoHistory[idx + 1].fechaVigencia > todayStr);
                     return (
                       <tr key={item.id} className="hover:bg-[#1E2D4A]/30">
-                        <td className="px-4 py-2.5 font-bold tabular-nums flex items-center gap-2">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                        <td className="px-4 py-2.5 font-bold tabular-nums">
                           {formatToDDMMYYYY(item.fechaVigencia)}
                         </td>
                         <td className="px-4 py-2.5 font-bold text-white tabular-nums">
                           {formatPEN(item.monto)}
                         </td>
                         <td className="px-4 py-2.5 text-slate-400">
-                          {item.observacion || 'Registro histórico'}
+                          {item.observacion || 'Básico fijo prospección'}
                         </td>
-                        <td className="px-4 py-2.5 text-right">
-                          {isLatestPastOrToday ? (
-                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
-                              Vigente actual
-                            </span>
+                        <td className="px-4 py-2.5 text-right font-semibold">
+                          {isCurrent ? (
+                            <span className="text-emerald-400">Vigente actual</span>
                           ) : isFuture ? (
-                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35">
-                              Programado
-                            </span>
+                            <span className="text-sky-400">Programado</span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded text-xs bg-slate-500/15 text-slate-400 border border-slate-500/30">
-                              Histórico
-                            </span>
+                            <span className="text-slate-500">Histórico</span>
                           )}
                         </td>
                       </tr>
@@ -896,49 +1006,122 @@ export default function ConfigManager({
                 </tbody>
               </table>
             </div>
+
+            {/* Referencia histórica RMV (desvinculada del sueldo actual) */}
+            <details className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-4">
+              <summary className="text-xs font-bold text-slate-300 cursor-pointer">
+                Referencia histórica RMV (solo aplica a periodos previos al {formatToDDMMYYYY(fechaVigenciaNuevoEsquema)} · RMV actual ref: {formatPEN(currentEffectiveRmv)})
+              </summary>
+              <div className="mt-4 space-y-3">
+                {rmvError && (
+                  <div className="p-2.5 bg-rose-950/40 border border-rose-500/40 rounded-lg text-rose-200 text-xs">
+                    {rmvError}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs text-slate-400 mb-1">RMV ref. (S/)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="Ej. 1130.00"
+                      value={newRmvMonto}
+                      onChange={(e) => setNewRmvMonto(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs text-slate-400 mb-1">Vigencia</label>
+                    <input
+                      type="date"
+                      value={newRmvFecha}
+                      onChange={(e) => setNewRmvFecha(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white tabular-nums"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="block text-xs text-slate-400 mb-1">Decreto / referencia</label>
+                    <input
+                      type="text"
+                      value={newRmvObs}
+                      onChange={(e) => setNewRmvObs(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={handleAddRmvEntry}
+                      className="w-full py-2 px-3 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Agregar ref.
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Nota: Registrar variaciones en la RMV no modifica el sueldo básico fijo vigente ({formatPEN(currentEffectiveBasicoProsp)}) de la asistente de prospección.
+                </p>
+              </div>
+            </details>
           </div>
         </section>
 
-        {/* SECCIÓN 2: Bonos por venta y alquiler (BASICO_BONOS) */}
+        {/* SECCIÓN 2: Bonos por venta y alquiler en USD (Prospección — sin tope mensual) */}
         <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
           <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A]">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-sky-400" />
-              2. Bonos por venta y alquiler (Modalidad Básico + bonos)
+              2. Bonos por operación concretada — Asistente de Prospección (USD pagaderos en PEN)
             </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Sin tope mensual. Exige operación concretada originada por prospección y honorarios efectivamente cobrados; se convierte a Soles al tipo de cambio USD/PEN de Google Finance del día de pago.
+            </p>
           </div>
 
-          <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-2">
-              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
-                Bono predeterminado por cierre de venta (S/)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={bonoVenta || ''}
-                onChange={(e) => setBonoVenta(e.target.value === '' ? 0 : Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums focus:outline-none focus:border-sky-400"
-              />
+          <div className="p-5 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-2">
+                <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 text-emerald-400" />
+                  Bono por venta concretada (USD)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={bonoVentaUsd || ''}
+                  onChange={(e) =>
+                    setBonoVentaUsd(e.target.value === '' ? 0 : Number(e.target.value))
+                  }
+                  className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-emerald-300 font-bold tabular-nums focus:outline-none focus:border-sky-400"
+                />
+                <p className="text-[11px] text-slate-400">Estándar vigente: US$ 100.00 por venta.</p>
+              </div>
+
+              <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-2">
+                <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                  <Sliders className="w-4 h-4 text-sky-400" />
+                  Bono por alquiler concretado (USD)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={bonoAlquilerUsd || ''}
+                  onChange={(e) =>
+                    setBonoAlquilerUsd(e.target.value === '' ? 0 : Number(e.target.value))
+                  }
+                  className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-sky-300 font-bold tabular-nums focus:outline-none focus:border-sky-400"
+                />
+                <p className="text-[11px] text-slate-400">Estándar vigente: US$ 50.00 por alquiler.</p>
+              </div>
             </div>
 
-            <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-2">
-              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <Sliders className="w-4 h-4 text-sky-400" />
-                Bono predeterminado por cierre de alquiler (S/)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={bonoAlquiler || ''}
-                onChange={(e) =>
-                  setBonoAlquiler(e.target.value === '' ? 0 : Number(e.target.value))
-                }
-                className="w-full px-3 py-2 text-sm bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white font-bold tabular-nums focus:outline-none focus:border-sky-400"
-              />
+            <div className="text-[11px] text-slate-400 bg-[#0B1120] border border-[#1E2D4A] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Referencia histórica previa al {formatToDDMMYYYY(fechaVigenciaNuevoEsquema)}: Venta S/ {bonoVenta} · Alquiler S/ {bonoAlquiler} (solo meses anteriores).
+              </span>
             </div>
           </div>
         </section>
@@ -1521,6 +1704,87 @@ export default function ConfigManager({
                 onChange={(e) => setRucEmpresa(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
               />
+            </div>
+          </div>
+        </section>
+
+        {/* SECCIÓN 7: Plazos de alertas internas de seguimiento */}
+        <section className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] overflow-hidden">
+          <div className="px-5 py-4 bg-[#0B1120] border-b border-[#1E2D4A]">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Bell className="w-4 h-4 text-sky-400" />
+              7. Plazos de alertas de seguimiento (internas)
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Define cuándo el sistema resalta prospectos sin actividad, citas próximas y seguimientos programados dentro de la aplicación.
+            </p>
+          </div>
+
+          <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                Días sin actividad para alertar
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={90}
+                value={alertasConfig.diasSinActividad}
+                onChange={(e) =>
+                  setAlertasConfig((prev) => ({
+                    ...prev,
+                    diasSinActividad: Number(e.target.value) || 1,
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Ej. 7 días sin actualización en registros abiertos.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                Anticipación de citas próximas (días)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={30}
+                value={alertasConfig.diasCitaProxima}
+                onChange={(e) =>
+                  setAlertasConfig((prev) => ({
+                    ...prev,
+                    diasCitaProxima: Math.max(0, Number(e.target.value) || 0),
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Ej. 2 días antes de la fecha de cita agendada.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                Anticipación de seguimientos (días)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={30}
+                value={alertasConfig.diasSeguimientoProximo}
+                onChange={(e) =>
+                  setAlertasConfig((prev) => ({
+                    ...prev,
+                    diasSeguimientoProximo: Math.max(0, Number(e.target.value) || 0),
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Ej. 1 día antes de la fecha de próximo seguimiento.
+              </p>
             </div>
           </div>
         </section>

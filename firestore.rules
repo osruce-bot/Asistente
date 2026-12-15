@@ -123,15 +123,25 @@ service cloud.firestore {
       return data.keys().hasAll(['rmvVigente', 'bonoVentaPredeterminado', 'bonoAlquilerPredeterminado', 'ownerId'])
         && data.keys().hasOnly([
           'rmvVigente', 'bonoVentaPredeterminado', 'bonoAlquilerPredeterminado',
-          'historialRmv', 'permisosAsistente', 'permisosAsistenteComercial',
-          'historialCondicionesComerciales', 'nombreEmpresa', 'rucEmpresa',
+          'historialRmv', 'basicoProspeccionVigente', 'fechaVigenciaNuevoEsquemaProspeccion',
+          'historialBasicoProspeccion', 'bonoAlquilerUsd', 'bonoVentaUsd',
+          'permisosAsistente', 'permisosAsistenteComercial',
+          'historialCondicionesComerciales', 'objetivosAsistentes', 'alertasConfig',
+          'nombreEmpresa', 'rucEmpresa',
           'faseMigracion', 'claveAdmin', 'claveAsistente', 'accesosPermitidos', 'ownerId'
         ])
         && data.rmvVigente is number && data.rmvVigente > 0
         && data.bonoVentaPredeterminado is number && data.bonoVentaPredeterminado >= 0
         && data.bonoAlquilerPredeterminado is number && data.bonoAlquilerPredeterminado >= 0
         && (!('historialRmv' in data) || (data.historialRmv is list && data.historialRmv.size() <= 100))
+        && isOptNum(data, 'basicoProspeccionVigente')
+        && isOptStr(data, 'fechaVigenciaNuevoEsquemaProspeccion', 20)
+        && (!('historialBasicoProspeccion' in data) || (data.historialBasicoProspeccion is list && data.historialBasicoProspeccion.size() <= 100))
+        && isOptNum(data, 'bonoAlquilerUsd')
+        && isOptNum(data, 'bonoVentaUsd')
         && (!('historialCondicionesComerciales' in data) || (data.historialCondicionesComerciales is list && data.historialCondicionesComerciales.size() <= 100))
+        && (!('objetivosAsistentes' in data) || data.objetivosAsistentes is map)
+        && (!('alertasConfig' in data) || data.alertasConfig is map)
         && (!('accesosPermitidos' in data) || (data.accesosPermitidos is list && data.accesosPermitidos.size() <= 50))
         && isOptStr(data, 'nombreEmpresa', 160)
         && isOptStr(data, 'rucEmpresa', 20)
@@ -143,12 +153,24 @@ service cloud.firestore {
 
     function isValidConfigOperativa(data) {
       return data.keys().hasAll(['ownerId', 'nombreEmpresa', 'permisosAsistente', 'permisosAsistenteComercial'])
-        && data.keys().hasOnly(['ownerId', 'nombreEmpresa', 'rucEmpresa', 'permisosAsistente', 'permisosAsistenteComercial'])
+        && data.keys().hasOnly([
+          'ownerId', 'nombreEmpresa', 'rucEmpresa',
+          'permisosAsistente', 'permisosAsistenteComercial',
+          'objetivosAsistentes', 'alertasConfig',
+          'basicoProspeccionVigente', 'fechaVigenciaNuevoEsquemaProspeccion',
+          'bonoAlquilerUsd', 'bonoVentaUsd'
+        ])
         && data.ownerId == 'remax_expo'
         && isReqStr(data, 'nombreEmpresa', 1, 160)
         && isOptStr(data, 'rucEmpresa', 20)
         && data.permisosAsistente is map
-        && data.permisosAsistenteComercial is map;
+        && data.permisosAsistenteComercial is map
+        && (!('objetivosAsistentes' in data) || data.objetivosAsistentes is map)
+        && (!('alertasConfig' in data) || data.alertasConfig is map)
+        && isOptNum(data, 'basicoProspeccionVigente')
+        && isOptStr(data, 'fechaVigenciaNuevoEsquemaProspeccion', 20)
+        && isOptNum(data, 'bonoAlquilerUsd')
+        && isOptNum(data, 'bonoVentaUsd');
     }
 
     function isValidAsistente(data) {
@@ -189,7 +211,11 @@ service cloud.firestore {
           'fechaCita', 'horaCita', 'clienteNombre', 'clienteCelular',
           'direccionPropiedad', 'distritoPropiedad', 'tipoPropiedad', 'tipoOperacion',
           'estadoCita', 'estadoCierre', 'fechaCierre', 'fechaLlamada', 'horaLlamada',
-          'fechaNuevaLlamada', 'montoBono', 'notas', 'operacionComercialId', 'ownerId'
+          'fechaNuevaLlamada', 'montoBono', 'notas', 'motivoCancelacion',
+          'enlaceAnuncio', 'codigoInmueble', 'intentosContacto', 'contactoEfectivo',
+          'ultimaActividad', 'autorizacionDuplicadoMotivo', 'historialCambios',
+          'eliminado', 'eliminadoEn', 'eliminadoPor', 'motivoEliminacion',
+          'operacionComercialId', 'ownerId'
         ])
         && isReqStr(data, 'id', 1, 128)
         && isReqStr(data, 'asistenteId', 1, 128)
@@ -198,7 +224,7 @@ service cloud.firestore {
         && (!('modalidadOrigen' in data) || data.modalidadOrigen in ['BASICO_BONOS', 'COMISION_CIERRE'])
         && isReqStr(data, 'fechaCita', 0, 20)
         && isReqStr(data, 'horaCita', 0, 20)
-        && isReqStr(data, 'clienteNombre', 1, 160)
+        && isReqStr(data, 'clienteNombre', 0, 160)
         && isReqStr(data, 'clienteCelular', 1, 30)
         && isReqStr(data, 'direccionPropiedad', 0, 300)
         && isOptStr(data, 'distritoPropiedad', 100)
@@ -212,6 +238,18 @@ service cloud.firestore {
         && isOptStr(data, 'fechaNuevaLlamada', 20)
         && data.montoBono is number && data.montoBono >= 0
         && isOptStr(data, 'notas', 2000)
+        && isOptStr(data, 'motivoCancelacion', 200)
+        && isOptStr(data, 'enlaceAnuncio', 600)
+        && isOptStr(data, 'codigoInmueble', 60)
+        && isOptNum(data, 'intentosContacto')
+        && isOptBool(data, 'contactoEfectivo')
+        && isOptStr(data, 'ultimaActividad', 40)
+        && isOptStr(data, 'autorizacionDuplicadoMotivo', 500)
+        && (!('historialCambios' in data) || (data.historialCambios is list && data.historialCambios.size() <= 150))
+        && isOptBool(data, 'eliminado')
+        && isOptStr(data, 'eliminadoEn', 40)
+        && isOptStr(data, 'eliminadoPor', 160)
+        && isOptStr(data, 'motivoEliminacion', 400)
         && isOptStr(data, 'operacionComercialId', 128)
         && data.ownerId == 'remax_expo';
     }
@@ -239,6 +277,9 @@ service cloud.firestore {
           'finMesCalculado', 'finMesPagado', 'finMesEstado', 'finMesFechaPago',
           'rxhQuincenaEstado', 'rxhQuincenaFecha', 'rxhQuincenaNumero',
           'rxhFinMesEstado', 'rxhFinMesFecha', 'rxhFinMesNumero',
+          'estadoRevision', 'validadoPor', 'fechaValidacion', 'referenciaPago', 'ajustesAutorizados',
+          'esquemaProspeccionV2', 'bonosProspeccionIds', 'cantidadBonosAlquiler', 'cantidadBonosVenta',
+          'asistenteAuthUid',
           'observaciones', 'ownerId'
         ])
         && isReqStr(data, 'id', 1, 128)
@@ -258,6 +299,16 @@ service cloud.firestore {
         && isOptBool(data, 'reciboAdelantoEntregado')
         && isOptBool(data, 'reciboHonorariosEntregado')
         && (!('tramosAplicados' in data) || (data.tramosAplicados is list && data.tramosAplicados.size() <= 31))
+        && (!('estadoRevision' in data) || data.estadoRevision in ['PENDIENTE_REVISION', 'VALIDADA', 'PARCIALMENTE_PAGADA', 'PAGADA'])
+        && isOptStr(data, 'validadoPor', 160)
+        && isOptStr(data, 'fechaValidacion', 40)
+        && isOptStr(data, 'referenciaPago', 120)
+        && (!('ajustesAutorizados' in data) || (data.ajustesAutorizados is list && data.ajustesAutorizados.size() <= 50))
+        && isOptBool(data, 'esquemaProspeccionV2')
+        && (!('bonosProspeccionIds' in data) || (data.bonosProspeccionIds is list && data.bonosProspeccionIds.size() <= 200))
+        && isOptNum(data, 'cantidadBonosAlquiler')
+        && isOptNum(data, 'cantidadBonosVenta')
+        && isOptStr(data, 'asistenteAuthUid', 128)
         && isOptStr(data, 'observaciones', 1000)
         && data.ownerId == 'remax_expo';
     }
@@ -275,10 +326,10 @@ service cloud.firestore {
           'asistenteOrigenNombre', 'asistenteOrigenUid', 'modalidadOrigen',
           'tipoOperacion', 'distritoPropiedad', 'direccionPropiedad',
           'tipoPropiedad', 'clienteNombre', 'clienteCelular', 'estado',
-          'fechaCreacion', 'fechaUltimaActualizacion', 'fechaCitaAgendada',
+          'fechaCreacion', 'fechaUltimaActualizacion', 'fechaPrimeraRespuesta', 'fechaCitaAgendada',
           'horaCitaAgendada', 'fechaCaptacion', 'fechaPublicacion', 'fechaCierre',
           'produccionAudiovisualNotas', 'portalUrls', 'autorizacionDuplicadoMotivo',
-          'historial'
+          'interesadosComerciales', 'historial'
         ])
         && isReqStr(data, 'id', 1, 128)
         && isReqStr(data, 'citaId', 0, 128)
@@ -300,6 +351,7 @@ service cloud.firestore {
         ]
         && isReqStr(data, 'fechaCreacion', 1, 40)
         && isReqStr(data, 'fechaUltimaActualizacion', 1, 40)
+        && isOptStr(data, 'fechaPrimeraRespuesta', 40)
         && isOptStr(data, 'fechaCitaAgendada', 20)
         && isOptStr(data, 'horaCitaAgendada', 20)
         && isOptStr(data, 'fechaCaptacion', 20)
@@ -308,6 +360,7 @@ service cloud.firestore {
         && isOptStr(data, 'produccionAudiovisualNotas', 2000)
         && isOptStr(data, 'portalUrls', 1000)
         && isOptStr(data, 'autorizacionDuplicadoMotivo', 500)
+        && (!('interesadosComerciales' in data) || (data.interesadosComerciales is list && data.interesadosComerciales.size() <= 100))
         && data.historial is list && data.historial.size() >= 1 && data.historial.size() <= 100
         && data.historial[0] is map
         && data.ownerId == 'remax_expo';
@@ -422,7 +475,8 @@ service cloud.firestore {
         && data.action in [
           'LIQUIDAR_CITAS', 'ENTREGA_RHE', 'PAGO_PLANILLA', 'CONFIG_CAMBIO',
           'OPERACION_COMERCIAL', 'COBRO_COMERCIAL', 'LIQUIDACION_COMERCIAL',
-          'MIGRACION_SEGURIDAD', 'GESTION_COLABORADOR', 'OTRO'
+          'MIGRACION_SEGURIDAD', 'GESTION_COLABORADOR', 'PAPELERA_GESTION',
+          'BONO_PROSPECCION', 'HONORARIOS_PROSPECCION', 'TIPO_CAMBIO', 'OTRO'
         ]
         && isReqStr(data, 'timestamp', 1, 40)
         && isReqStr(data, 'details', 1, 2000)
@@ -434,7 +488,102 @@ service cloud.firestore {
         && data.ownerId == 'remax_expo';
     }
 
-    // 4. Collection Rules (All 13 Blueprint Collections)
+    function isValidBonoProspeccion(data, bonoId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'operacionUniqueId', 'citaId', 'asistenteId',
+          'asistenteNombre', 'tipoOperacion', 'fechaCierre', 'estadoCobroHonorarios',
+          'estadoBono', 'montoUsd', 'historial', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'operacionUniqueId', 'citaId', 'asistenteId',
+          'asistenteAuthUid', 'asistenteNombre', 'tipoOperacion', 'clienteNombre',
+          'distritoPropiedad', 'direccionPropiedad', 'tipoPropiedad', 'codigoInmueble',
+          'cerradoPorOtroIntegrante', 'responsableCierreNombre', 'fechaCierre',
+          'estadoCobroHonorarios', 'fechaCobroHonorarios', 'importeHonorariosCobrado',
+          'monedaHonorarios', 'referenciaCobroHonorarios', 'honorariosValidadoPor',
+          'honorariosFechaValidacion', 'estadoBono', 'montoUsd', 'liquidacionId',
+          'liquidacionMes', 'tipoCambioAplicado', 'tipoCambioFechaCotizacion',
+          'tipoCambioFechaConsulta', 'tipoCambioFuente', 'tipoCambioMetodo',
+          'tipoCambioUsuario', 'tipoCambioObservacion', 'montoSolesDefinitivo',
+          'fechaPago', 'pagadoPor', 'referenciaPago', 'observaciones',
+          'motivoAnulacion', 'anuladoPor', 'fechaAnulacion', 'historial',
+          'createdAt', 'updatedAt'
+        ])
+        && isReqStr(data, 'id', 1, 128) && data.id == bonoId
+        && isReqStr(data, 'operacionUniqueId', 1, 128)
+        && isReqStr(data, 'citaId', 1, 128)
+        && isReqStr(data, 'asistenteId', 1, 128)
+        && isOptStr(data, 'asistenteAuthUid', 128)
+        && isReqStr(data, 'asistenteNombre', 1, 160)
+        && data.tipoOperacion in ['VENTA', 'ALQUILER']
+        && isOptStr(data, 'clienteNombre', 160)
+        && isOptStr(data, 'distritoPropiedad', 100)
+        && isOptStr(data, 'direccionPropiedad', 300)
+        && isOptStr(data, 'tipoPropiedad', 80)
+        && isOptStr(data, 'codigoInmueble', 60)
+        && isOptBool(data, 'cerradoPorOtroIntegrante')
+        && isOptStr(data, 'responsableCierreNombre', 160)
+        && isReqStr(data, 'fechaCierre', 1, 20)
+        && data.estadoCobroHonorarios in ['PENDIENTE_COBRO', 'COBRO_PARCIAL', 'COBRADO']
+        && isOptStr(data, 'fechaCobroHonorarios', 20)
+        && isOptNum(data, 'importeHonorariosCobrado')
+        && (!('monedaHonorarios' in data) || data.monedaHonorarios in ['PEN', 'USD'])
+        && isOptStr(data, 'referenciaCobroHonorarios', 160)
+        && isOptStr(data, 'honorariosValidadoPor', 200)
+        && isOptStr(data, 'honorariosFechaValidacion', 40)
+        && data.estadoBono in ['PENDIENTE_COBRO_HONORARIOS', 'HABILITADO_PAGO', 'INCLUIDO_LIQUIDACION', 'PAGADO', 'ANULADO']
+        && data.montoUsd is number && data.montoUsd > 0
+        && isOptStr(data, 'liquidacionId', 128)
+        && isOptStr(data, 'liquidacionMes', 20)
+        && isOptNum(data, 'tipoCambioAplicado')
+        && isOptStr(data, 'tipoCambioFechaCotizacion', 20)
+        && isOptStr(data, 'tipoCambioFechaConsulta', 40)
+        && isOptStr(data, 'tipoCambioFuente', 120)
+        && (!('tipoCambioMetodo' in data) || data.tipoCambioMetodo in ['AUTOMATICO', 'MANUAL'])
+        && isOptStr(data, 'tipoCambioUsuario', 200)
+        && isOptStr(data, 'tipoCambioObservacion', 500)
+        && isOptNum(data, 'montoSolesDefinitivo')
+        && isOptStr(data, 'fechaPago', 20)
+        && isOptStr(data, 'pagadoPor', 200)
+        && isOptStr(data, 'referenciaPago', 160)
+        && isOptStr(data, 'observaciones', 1000)
+        && isOptStr(data, 'motivoAnulacion', 500)
+        && isOptStr(data, 'anuladoPor', 200)
+        && isOptStr(data, 'fechaAnulacion', 40)
+        && data.historial is list && data.historial.size() >= 1 && data.historial.size() <= 100
+        && data.historial[0] is map
+        && isReqStr(data, 'createdAt', 1, 40)
+        && isReqStr(data, 'updatedAt', 1, 40)
+        && data.ownerId == 'remax_expo';
+    }
+
+    function isValidTipoCambioRegistro(data, tcId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'monedaOrigen', 'monedaDestino', 'tipoCambio',
+          'fechaCotizacion', 'fechaHoraConsulta', 'fuente', 'fuenteUrl', 'metodo', 'usuario'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'monedaOrigen', 'monedaDestino', 'tipoCambio',
+          'fechaCotizacion', 'fechaHoraConsulta', 'fuente', 'fuenteUrl', 'metodo',
+          'usuario', 'observacion', 'bonoId', 'operacionUniqueId'
+        ])
+        && isReqStr(data, 'id', 1, 128) && data.id == tcId
+        && data.monedaOrigen == 'USD'
+        && data.monedaDestino == 'PEN'
+        && data.tipoCambio is number && data.tipoCambio > 0
+        && isReqStr(data, 'fechaCotizacion', 1, 20)
+        && isReqStr(data, 'fechaHoraConsulta', 1, 40)
+        && isReqStr(data, 'fuente', 1, 120)
+        && isReqStr(data, 'fuenteUrl', 1, 200)
+        && data.metodo in ['AUTOMATICO', 'MANUAL']
+        && isReqStr(data, 'usuario', 1, 200)
+        && isOptStr(data, 'observacion', 500)
+        && isOptStr(data, 'bonoId', 128)
+        && isOptStr(data, 'operacionUniqueId', 128)
+        && data.ownerId == 'remax_expo';
+    }
+
+    // 4. Collection Rules (All 15 Blueprint Collections)
 
     match /test/{docId} {
       allow get: if isSignedIn() && isValidId(docId) && docId == 'connection';
@@ -560,6 +709,7 @@ service cloud.firestore {
             && existing().asistenteAuthUid == request.auth.uid
             && incoming().asistenteAuthUid == existing().asistenteAuthUid
             && incoming().asistenteId == existing().asistenteId
+            && (!('eliminado' in existing()) || existing().eliminado != true)
             && existing().estadoCierre != 'LIQUIDADO'
             && incoming().estadoCierre != 'LIQUIDADO'
             && incoming().montoBono == existing().montoBono
@@ -568,16 +718,15 @@ service cloud.firestore {
               'direccionPropiedad', 'distritoPropiedad', 'tipoPropiedad',
               'tipoOperacion', 'estadoCita', 'estadoCierre', 'fechaCierre',
               'fechaLlamada', 'horaLlamada', 'fechaNuevaLlamada', 'notas',
+              'motivoCancelacion', 'enlaceAnuncio', 'codigoInmueble',
+              'intentosContacto', 'contactoEfectivo', 'ultimaActividad',
+              'autorizacionDuplicadoMotivo', 'historialCambios',
+              'eliminado', 'eliminadoEn', 'eliminadoPor', 'motivoEliminacion',
               'operacionComercialId'
             ])
           )
         );
-      allow delete: if isSignedIn()
-        && isValidId(citaId)
-        && (
-          isAdmin() ||
-          (isActiveAssistant() && existing().asistenteAuthUid == request.auth.uid && existing().estadoCierre != 'LIQUIDADO')
-        );
+      allow delete: if isAdmin() && isValidId(citaId);
     }
 
     match /telefonos_registrados/{phoneHash} {
@@ -662,14 +811,69 @@ service cloud.firestore {
               'CITA_CONFIRMADA', 'CITA_REALIZADA', 'PRODUCCION_AUDIOVISUAL'
             ]
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'estado', 'historial', 'fechaUltimaActualizacion',
+              'estado', 'historial', 'fechaUltimaActualizacion', 'fechaPrimeraRespuesta',
               'fechaCitaAgendada', 'horaCitaAgendada', 'produccionAudiovisualNotas',
               'clienteNombre', 'direccionPropiedad', 'distritoPropiedad',
-              'tipoPropiedad', 'tipoOperacion'
+              'tipoPropiedad', 'tipoOperacion', 'interesadosComerciales'
             ])
           )
         );
       allow delete: if isAdmin() && isValidId(operacionId);
+    }
+
+    match /bonos_prospeccion/{bonoId} {
+      allow get: if isSignedIn()
+        && isValidId(bonoId)
+        && (
+          isAdmin() ||
+          (isActiveAssistant() && existing().ownerId == 'remax_expo' && existing().asistenteAuthUid == request.auth.uid)
+        );
+      allow list: if isSignedIn() && (
+        (isAdmin() && resource.data.ownerId == 'remax_expo') ||
+        (isActiveAssistant() && resource.data.ownerId == 'remax_expo' && resource.data.asistenteAuthUid == request.auth.uid)
+      );
+      allow create: if isAdmin()
+        && isValidId(bonoId)
+        && isValidBonoProspeccion(incoming(), bonoId)
+        && incoming().estadoBono != 'PAGADO';
+      allow update: if isAdmin()
+        && isValidId(bonoId)
+        && isValidBonoProspeccion(incoming(), bonoId)
+        && incoming().id == existing().id
+        && incoming().operacionUniqueId == existing().operacionUniqueId
+        && incoming().ownerId == existing().ownerId
+        && (
+          // Mientras no esté PAGADO, el administrador puede validar honorarios, incluir en liquidación, pagar o anular
+          (
+            existing().estadoBono != 'PAGADO'
+            && (
+              incoming().estadoBono != 'PAGADO' ||
+              (
+                incoming().estadoCobroHonorarios == 'COBRADO'
+                && incoming().tipoCambioAplicado is number && incoming().tipoCambioAplicado > 0
+                && incoming().montoSolesDefinitivo is number && incoming().montoSolesDefinitivo > 0
+              )
+            )
+          ) ||
+          // Bloqueo inmutable una vez PAGADO: jamás alterar monto, TC, fecha de pago ni estado
+          (
+            existing().estadoBono == 'PAGADO'
+            && incoming().estadoBono == 'PAGADO'
+            && incoming().montoUsd == existing().montoUsd
+            && incoming().tipoCambioAplicado == existing().tipoCambioAplicado
+            && incoming().montoSolesDefinitivo == existing().montoSolesDefinitivo
+            && incoming().fechaPago == existing().fechaPago
+            && incoming().diff(existing()).affectedKeys().hasOnly(['observaciones', 'historial', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /tipos_cambio_historial/{tcId} {
+      allow get: if isAdmin() && isValidId(tcId);
+      allow list: if isAdmin() && resource.data.ownerId == 'remax_expo';
+      allow create: if isAdmin() && isValidId(tcId) && isValidTipoCambioRegistro(incoming(), tcId);
+      allow update, delete: if false;
     }
 
     match /datos_economicos_operacion/{operacionId} {

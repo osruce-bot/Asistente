@@ -21,6 +21,11 @@ import {
   Briefcase,
   Coins,
   ShieldAlert,
+  Bell,
+  AlertTriangle,
+  Clock,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import {
   Asistente,
@@ -40,9 +45,19 @@ import {
   AjusteCompensatorioComision,
   PermisosAsistente,
   PermisosAsistenteComercial,
+  AlertasConfig,
+  ObjetivoAsistente,
+  BonoProspeccion,
+  TipoCambioRegistro,
+  EstadoCobroHonorariosProspeccion,
+  TipoCambioMetodo,
   DEFAULT_PERMISOS_ASISTENTE,
   DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
   DEFAULT_CONDICION_COMERCIAL,
+  DEFAULT_ALERTAS_CONFIG,
+  DEFAULT_BASICO_PROSPECCION,
+  BONO_ALQUILER_USD,
+  BONO_VENTA_USD,
 } from './types';
 import Dashboard from './components/Dashboard';
 import AsistentesManager from './components/AsistentesManager';
@@ -62,12 +77,28 @@ import {
   validateSinglePayoutEligibility,
 } from './utils/commercial';
 import {
+  annulUnpaidBono,
+  applyHonorariosUpdateToBono,
+  buildOrPreserveProspectionBonus,
+  getActiveBasicoProspeccionForDate,
+  getBonoDocId,
+  getEffectiveBasicoProspeccionHistory,
+  getEffectiveNewSchemeDate,
+  GOOGLE_FINANCE_USD_PEN_SOURCE,
+  GOOGLE_FINANCE_USD_PEN_URL,
+  includeBonoInLiquidation,
+  isPeriodUnderNewProspectionScheme,
+  settleBonoPayment,
+} from './utils/prospectionBonuses';
+import {
   purgeLegacyGlobalCache,
   clearScopedCache,
   readScopedCache,
   writeScopedCache,
 } from './utils/storageCache';
 import { decryptVaultPassword, encryptVaultPassword } from './utils/vaultCrypto';
+import { buildSeguimientoAlerts, getAlertaTipoLabel } from './utils/alerts';
+import { buildCitaChangeEntries } from './utils/citaHistory';
 
 // Firebase Integrations
 import {
@@ -114,6 +145,12 @@ interface ConfigOperativa {
   rucEmpresa: string;
   permisosAsistente: PermisosAsistente;
   permisosAsistenteComercial: PermisosAsistenteComercial;
+  alertasConfig?: AlertasConfig;
+  objetivosAsistentes?: Record<string, ObjetivoAsistente>;
+  basicoProspeccionVigente?: number;
+  fechaVigenciaNuevoEsquemaProspeccion?: string;
+  bonoAlquilerUsd?: number;
+  bonoVentaUsd?: number;
 }
 
 const ADMIN_TABS = new Set([
@@ -137,10 +174,26 @@ const COMERCIAL_ASSISTANT_TABS = new Set([
   'comisiones',
 ]);
 
+const DEFAULT_NEW_SCHEME_DATE = `${getLocalDateString().slice(0, 7)}-01`;
+
 const DEFAULT_CONFIG: ConfigGeneral = {
   rmvVigente: 1130,
   bonoVentaPredeterminado: 150,
   bonoAlquilerPredeterminado: 80,
+  basicoProspeccionVigente: DEFAULT_BASICO_PROSPECCION,
+  fechaVigenciaNuevoEsquemaProspeccion: DEFAULT_NEW_SCHEME_DATE,
+  bonoAlquilerUsd: BONO_ALQUILER_USD,
+  bonoVentaUsd: BONO_VENTA_USD,
+  historialBasicoProspeccion: [
+    {
+      id: 'basico-prospeccion-inicial',
+      monto: DEFAULT_BASICO_PROSPECCION,
+      fechaVigencia: DEFAULT_NEW_SCHEME_DATE,
+      usuario: 'Administrador',
+      observacion: 'Básico fijo mensual prospección (independiente de la RMV)',
+      fechaRegistro: new Date().toISOString(),
+    },
+  ],
   historialRmv: [
     {
       id: 'rmv-inicial',
@@ -152,6 +205,8 @@ const DEFAULT_CONFIG: ConfigGeneral = {
   permisosAsistente: DEFAULT_PERMISOS_ASISTENTE,
   permisosAsistenteComercial: DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
   historialCondicionesComerciales: [DEFAULT_CONDICION_COMERCIAL],
+  objetivosAsistentes: {},
+  alertasConfig: DEFAULT_ALERTAS_CONFIG,
   nombreEmpresa: 'Oscar Russo · RE/MAX Power Expo',
   rucEmpresa: '10077932823',
   faseMigracion: 'FASE_A',
@@ -160,10 +215,25 @@ const DEFAULT_CONFIG: ConfigGeneral = {
 function normalizeConfig(raw: Partial<ConfigGeneral> | null | undefined): ConfigGeneral {
   const safe = raw || {};
   const baseRmv = typeof safe.rmvVigente === 'number' && safe.rmvVigente > 0 ? safe.rmvVigente : 1130;
-  return {
+  const effSchemeDate = getEffectiveNewSchemeDate(safe as ConfigGeneral);
+  const effBasico =
+    typeof safe.basicoProspeccionVigente === 'number' && safe.basicoProspeccionVigente > 0
+      ? safe.basicoProspeccionVigente
+      : DEFAULT_BASICO_PROSPECCION;
+  const merged: ConfigGeneral = {
     ...DEFAULT_CONFIG,
     ...safe,
     rmvVigente: baseRmv,
+    basicoProspeccionVigente: effBasico,
+    fechaVigenciaNuevoEsquemaProspeccion: effSchemeDate,
+    bonoAlquilerUsd:
+      typeof safe.bonoAlquilerUsd === 'number' && safe.bonoAlquilerUsd > 0
+        ? safe.bonoAlquilerUsd
+        : BONO_ALQUILER_USD,
+    bonoVentaUsd:
+      typeof safe.bonoVentaUsd === 'number' && safe.bonoVentaUsd > 0
+        ? safe.bonoVentaUsd
+        : BONO_VENTA_USD,
     permisosAsistente: {
       ...DEFAULT_PERMISOS_ASISTENTE,
       ...(safe.permisosAsistente || {}),
@@ -172,6 +242,16 @@ function normalizeConfig(raw: Partial<ConfigGeneral> | null | undefined): Config
       ...DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
       ...(safe.permisosAsistenteComercial || {}),
     },
+    alertasConfig: {
+      ...DEFAULT_ALERTAS_CONFIG,
+      ...(safe.alertasConfig || {}),
+    },
+    objetivosAsistentes:
+      safe.objetivosAsistentes &&
+      typeof safe.objetivosAsistentes === 'object' &&
+      !Array.isArray(safe.objetivosAsistentes)
+        ? safe.objetivosAsistentes
+        : {},
     historialCondicionesComerciales:
       safe.historialCondicionesComerciales && safe.historialCondicionesComerciales.length > 0
         ? safe.historialCondicionesComerciales
@@ -188,6 +268,8 @@ function normalizeConfig(raw: Partial<ConfigGeneral> | null | undefined): Config
             },
           ],
   };
+  merged.historialBasicoProspeccion = getEffectiveBasicoProspeccionHistory(merged);
+  return merged;
 }
 
 function buildConfigOperativa(cfg: ConfigGeneral): ConfigOperativa {
@@ -198,6 +280,23 @@ function buildConfigOperativa(cfg: ConfigGeneral): ConfigOperativa {
     permisosAsistente: cfg.permisosAsistente || DEFAULT_PERMISOS_ASISTENTE,
     permisosAsistenteComercial:
       cfg.permisosAsistenteComercial || DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
+    alertasConfig: {
+      ...DEFAULT_ALERTAS_CONFIG,
+      ...(cfg.alertasConfig || {}),
+    },
+    objetivosAsistentes:
+      cfg.objetivosAsistentes &&
+      typeof cfg.objetivosAsistentes === 'object' &&
+      !Array.isArray(cfg.objetivosAsistentes)
+        ? cfg.objetivosAsistentes
+        : {},
+    basicoProspeccionVigente:
+      typeof cfg.basicoProspeccionVigente === 'number' && cfg.basicoProspeccionVigente > 0
+        ? cfg.basicoProspeccionVigente
+        : DEFAULT_BASICO_PROSPECCION,
+    fechaVigenciaNuevoEsquemaProspeccion: getEffectiveNewSchemeDate(cfg),
+    bonoAlquilerUsd: cfg.bonoAlquilerUsd ?? BONO_ALQUILER_USD,
+    bonoVentaUsd: cfg.bonoVentaUsd ?? BONO_VENTA_USD,
   };
 }
 
@@ -254,6 +353,8 @@ export default function App() {
   const [liquidacionesComerciales, setLiquidacionesComerciales] = useState<LiquidacionComercial[]>(
     []
   );
+  const [bonosProspeccion, setBonosProspeccion] = useState<BonoProspeccion[]>([]);
+  const [tiposCambio, setTiposCambio] = useState<TipoCambioRegistro[]>([]);
 
   // Estados de UI y red
   const [isSubmittingAuth, setIsSubmittingAuth] = useState<boolean>(false);
@@ -267,6 +368,16 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [logoutModalOpen, setLogoutModalOpen] = useState<boolean>(false);
   const [preselectedCitaForOp, setPreselectedCitaForOp] = useState<string | null>(null);
+  const [focusCitaId, setFocusCitaId] = useState<string | null>(null);
+  const [alertsPanelOpen, setAlertsPanelOpen] = useState<boolean>(false);
+  const [alertsFilter, setAlertsFilter] = useState<'todas' | 'vencida' | 'proxima' | 'pendiente'>('todas');
+
+  const activeCitas = useMemo(() => citas.filter((c) => !c.eliminado), [citas]);
+  const deletedCitas = useMemo(() => citas.filter((c) => c.eliminado === true), [citas]);
+  const seguimientoAlerts = useMemo(
+    () => buildSeguimientoAlerts(activeCitas, config.alertasConfig),
+    [activeCitas, config.alertasConfig]
+  );
 
   const unsubscribersRef = useRef<Array<() => void>>([]);
   const activeUidRef = useRef<string | null>(null);
@@ -312,7 +423,11 @@ export default function App() {
     setOperaciones([]);
     setDatosEconomicos([]);
     setLiquidacionesComerciales([]);
+    setBonosProspeccion([]);
+    setTiposCambio([]);
     setPreselectedCitaForOp(null);
+    setFocusCitaId(null);
+    setAlertsPanelOpen(false);
     setSyncError(null);
   }, []);
 
@@ -388,6 +503,8 @@ export default function App() {
         setLiquidacionesComerciales(
           readScopedCache<LiquidacionComercial[]>(uid, 'liquidaciones_comerciales', [])
         );
+        setBonosProspeccion(readScopedCache<BonoProspeccion[]>(uid, 'bonos_prospeccion', []));
+        setTiposCambio(readScopedCache<TipoCambioRegistro[]>(uid, 'tipos_cambio_historial', []));
 
         // 1. config_general
         unsubs.push(
@@ -554,6 +671,34 @@ export default function App() {
             (err) => handleFirestoreError(err, OperationType.LIST, 'audit_logs')
           )
         );
+
+        // 10. bonos_prospeccion
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'bonos_prospeccion'), where('ownerId', '==', WORKSPACE_ID)),
+            (snap) => {
+              const list = snap.docs.map((d) => d.data() as BonoProspeccion);
+              setBonosProspeccion(list);
+              writeScopedCache(uid, 'bonos_prospeccion', list);
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, 'bonos_prospeccion')
+          )
+        );
+
+        // 11. tipos_cambio_historial
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'tipos_cambio_historial'), where('ownerId', '==', WORKSPACE_ID)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as TipoCambioRegistro)
+                .sort((a, b) => (b.fechaHoraConsulta || '').localeCompare(a.fechaHoraConsulta || ''));
+              setTiposCambio(list);
+              writeScopedCache(uid, 'tipos_cambio_historial', list);
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, 'tipos_cambio_historial')
+          )
+        );
       } else {
         // ASISTENTE: suscripciones estrictamente limitadas a su propio UID
         unsubs.push(
@@ -570,6 +715,20 @@ export default function App() {
                     permisosAsistente: opCfg.permisosAsistente || DEFAULT_PERMISOS_ASISTENTE,
                     permisosAsistenteComercial:
                       opCfg.permisosAsistenteComercial || DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
+                    alertasConfig: opCfg.alertasConfig || prev.alertasConfig,
+                    objetivosAsistentes:
+                      opCfg.objetivosAsistentes &&
+                      typeof opCfg.objetivosAsistentes === 'object' &&
+                      !Array.isArray(opCfg.objetivosAsistentes)
+                        ? opCfg.objetivosAsistentes
+                        : prev.objetivosAsistentes,
+                    basicoProspeccionVigente:
+                      opCfg.basicoProspeccionVigente ?? prev.basicoProspeccionVigente,
+                    fechaVigenciaNuevoEsquemaProspeccion:
+                      opCfg.fechaVigenciaNuevoEsquemaProspeccion ??
+                      prev.fechaVigenciaNuevoEsquemaProspeccion,
+                    bonoAlquilerUsd: opCfg.bonoAlquilerUsd ?? prev.bonoAlquilerUsd,
+                    bonoVentaUsd: opCfg.bonoVentaUsd ?? prev.bonoVentaUsd,
                   })
                 );
               }
@@ -673,6 +832,24 @@ export default function App() {
               },
               (err) =>
                 handleFirestoreError(err, OperationType.LIST, 'liquidaciones_comerciales (scoped)')
+            )
+          );
+        } else {
+          // Asistente de prospección: sus propios bonos (solo lectura)
+          setBonosProspeccion(readScopedCache<BonoProspeccion[]>(uid, 'bonos_prospeccion', []));
+          unsubs.push(
+            onSnapshot(
+              query(
+                collection(db, 'bonos_prospeccion'),
+                where('ownerId', '==', WORKSPACE_ID),
+                where('asistenteAuthUid', '==', uid)
+              ),
+              (snap) => {
+                const list = snap.docs.map((d) => d.data() as BonoProspeccion);
+                setBonosProspeccion(list);
+                writeScopedCache(uid, 'bonos_prospeccion', list);
+              },
+              (err) => handleFirestoreError(err, OperationType.LIST, 'bonos_prospeccion (scoped)')
             )
           );
         }
@@ -844,6 +1021,7 @@ export default function App() {
     const expiredIds = citas
       .filter(
         (c) =>
+          !c.eliminado &&
           c.estadoCita === EstadoCita.REPROGRAMAR &&
           (!c.fechaNuevaLlamada || c.fechaNuevaLlamada < todayStr)
       )
@@ -1374,37 +1552,51 @@ export default function App() {
     }
   };
 
-  // --- PROSPECCIÓN / CITAS + DUPLICADO GLOBAL SIN FILTRAR PII ---
+  // --- PROSPECCIÓN / CITAS + DUPLICADO GLOBAL + HISTORIAL + PAPELERA ---
 
   const handleCheckGlobalDuplicatePhone = useCallback(
-    async (phone: string, excludeCitaId?: string): Promise<boolean> => {
+    async (
+      phone: string,
+      excludeCitaId?: string
+    ): Promise<{ exists: boolean; ownRecord: boolean }> => {
       const normalized = normalizePhoneNumber(phone);
-      if (normalized.length < 7) return false;
+      if (normalized.length < 7) return { exists: false, ownRecord: false };
 
-      const localMatch = citas.some(
+      const localMatches = activeCitas.filter(
         (c) => c.id !== excludeCitaId && normalizePhoneNumber(c.clienteCelular) === normalized
       );
-      if (localMatch) return true;
+      if (localMatches.length > 0) {
+        const ownRecord =
+          userRole === 'admin' ||
+          localMatches.some(
+            (m) =>
+              m.asistenteAuthUid === auth.currentUser?.uid ||
+              (perfilAcceso?.asistenteId && m.asistenteId === perfilAcceso.asistenteId)
+          );
+        return { exists: true, ownRecord };
+      }
 
-      if (!auth.currentUser) return false;
+      if (!auth.currentUser) return { exists: false, ownRecord: false };
       try {
         const hash = await hashPhoneSHA256(normalized);
-        if (!hash) return false;
+        if (!hash) return { exists: false, ownRecord: false };
         const snap = await getDoc(doc(db, 'telefonos_registrados', hash));
-        if (!snap.exists()) return false;
-        // Si editamos una cita propia cuyo teléfono no cambió, no marcar como duplicado
+        if (!snap.exists()) return { exists: false, ownRecord: false };
         if (excludeCitaId) {
-          const existingOwn = citas.find((c) => c.id === excludeCitaId);
+          const existingOwn = activeCitas.find((c) => c.id === excludeCitaId);
           if (existingOwn && normalizePhoneNumber(existingOwn.clienteCelular) === normalized) {
-            return false;
+            return { exists: false, ownRecord: true };
           }
         }
-        return true;
+        const data = snap.data() as { asistenteOrigenUid?: string } | undefined;
+        const ownRecord =
+          userRole === 'admin' || data?.asistenteOrigenUid === auth.currentUser.uid;
+        return { exists: true, ownRecord };
       } catch {
-        return false;
+        return { exists: false, ownRecord: false };
       }
     },
-    [citas]
+    [activeCitas, userRole, perfilAcceso?.asistenteId]
   );
 
   const handleSaveCita = async (cita: Cita) => {
@@ -1426,12 +1618,25 @@ export default function App() {
           ? await hashPhoneSHA256(oldNormalized)
           : '';
 
+      const nowIso = new Date().toISOString();
+      const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Usuario';
+      const actorRole: 'ADMIN' | 'ASISTENTE' = userRole === 'admin' ? 'ADMIN' : 'ASISTENTE';
+
+      const newHistoryEntries = buildCitaChangeEntries(existing, cita, {
+        usuario: actorName,
+        rol: actorRole,
+      });
+      const baseHistory = existing?.historialCambios || cita.historialCambios || [];
+      const mergedHistory = [...baseHistory, ...newHistoryEntries].slice(-150);
+
       const payload: Cita = {
         ...cita,
         asistenteAuthUid: authUidToStore,
         modalidadOrigen:
           cita.modalidadOrigen ||
           (assignedAs ? getEffectiveModalidad(assignedAs) : userModalidad),
+        ultimaActividad: nowIso,
+        historialCambios: mergedHistory,
       };
 
       const batch = writeBatch(db);
@@ -1448,19 +1653,59 @@ export default function App() {
             ownerId: WORKSPACE_ID,
             asistenteOrigenUid: authUidToStore || auth.currentUser.uid,
             asistenteOrigenId: payload.asistenteId,
-            createdAt: new Date().toISOString(),
-          })
+            createdAt: nowIso,
+          }),
+          { merge: true }
         );
       }
 
       if (oldHash && userRole === 'admin') {
-        batch.delete(doc(db, 'telefonos_registrados', oldHash));
+        const otherUsesOldPhone = activeCitas.some(
+          (c) => c.id !== payload.id && normalizePhoneNumber(c.clienteCelular) === oldNormalized
+        );
+        if (!otherUsesOldPhone) {
+          batch.delete(doc(db, 'telefonos_registrados', oldHash));
+        }
+      }
+
+      // Nuevo esquema de prospección: si una cita BASICO_BONOS pasa a CERRADO bajo vigencia >= fechaVigenciaNuevoEsquema,
+      // registrar bono USD en estado PENDIENTE_COBRO_HONORARIOS sin duplicar jamás.
+      if (
+        userRole === 'admin' &&
+        payload.modalidadOrigen !== 'COMISION_CIERRE' &&
+        payload.estadoCierre === EstadoCierre.CERRADO
+      ) {
+        const cierreDate = (payload.fechaCierre || getLocalDateString()).slice(0, 10);
+        if (isPeriodUnderNewProspectionScheme(cierreDate, config)) {
+          const bonoId = getBonoDocId(payload.id);
+          const existingBono = bonosProspeccion.find(
+            (b) => b.id === bonoId || b.operacionUniqueId === payload.id
+          );
+          if (!existingBono) {
+            const as = asistentes.find((a) => a.id === payload.asistenteId);
+            const built = buildOrPreserveProspectionBonus({
+              cita: { ...payload, asistenteAuthUid: authUidToStore, fechaCierre: cierreDate },
+              asistente: as,
+              existingBono: undefined,
+              config,
+              actorName,
+            });
+            if (built.created && built.bono) {
+              batch.set(
+                doc(db, 'bonos_prospeccion', built.bono.id),
+                cleanFirestoreObject({ ...built.bono, ownerId: WORKSPACE_ID })
+              );
+            }
+          }
+        }
       }
 
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.WRITE, `citas/${cita.id}`);
       throw err;
     } finally {
@@ -1468,31 +1713,197 @@ export default function App() {
     }
   };
 
-  const handleDeleteCita = async (id: string) => {
-    if (!auth.currentUser) return;
+  const handleSoftDeleteCita = async (cita: Cita, motivo?: string) => {
+    if (!auth.currentUser || !perfilAcceso) return;
     setIsSyncing(true);
     try {
-      const target = citas.find((c) => c.id === id);
+      const nowIso = new Date().toISOString();
+      const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Usuario';
+      const actorRole: 'ADMIN' | 'ASISTENTE' = userRole === 'admin' ? 'ADMIN' : 'ASISTENTE';
+      const cleanMotivo = (motivo || '').trim() || 'Enviado a papelera de recuperación';
+      const historyEntry = {
+        id: `hc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-del`,
+        fecha: nowIso,
+        usuario: actorName,
+        rol: actorRole,
+        accion: 'ELIMINACION' as const,
+        detalle: `Movido a papelera (${cleanMotivo})`,
+      };
+      const updatedCita: Cita = {
+        ...cita,
+        eliminado: true,
+        eliminadoEn: nowIso,
+        eliminadoPor: actorName,
+        motivoEliminacion: cleanMotivo,
+        ultimaActividad: nowIso,
+        historialCambios: [...(cita.historialCambios || []), historyEntry].slice(-150),
+      };
+
       const batch = writeBatch(db);
-      batch.delete(doc(db, 'citas', id));
-      if (target && userRole === 'admin') {
-        const norm = normalizePhoneNumber(target.clienteCelular);
+      batch.set(
+        doc(db, 'citas', cita.id),
+        cleanFirestoreObject({ ...updatedCita, ownerId: WORKSPACE_ID })
+      );
+
+      if (userRole === 'admin') {
+        const norm = normalizePhoneNumber(cita.clienteCelular);
         if (norm.length >= 7) {
+          const otherActiveUsesPhone = activeCitas.some(
+            (c) => c.id !== cita.id && normalizePhoneNumber(c.clienteCelular) === norm
+          );
+          if (!otherActiveUsesPhone) {
+            const hash = await hashPhoneSHA256(norm);
+            if (hash) {
+              batch.delete(doc(db, 'telefonos_registrados', hash));
+            }
+          }
+        }
+        const audit = buildAuditRecord(
+          'PAPELERA_GESTION',
+          `Registro de ${cita.clienteNombre || cita.clienteCelular} (${cita.distritoPropiedad || 'Sin distrito'}) enviado a papelera. Motivo: ${cleanMotivo}.`,
+          { asistenteNombre: cita.asistenteNombre }
+        );
+        batch.set(
+          doc(db, 'audit_logs', audit.id),
+          cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+        );
+      }
+
+      await batch.commit();
+      setCloudOnline(true);
+    } catch (err) {
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
+      handleFirestoreError(err, OperationType.UPDATE, `citas/${cita.id}`);
+      throw err;
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleRestoreCita = async (cita: Cita) => {
+    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) return;
+    setIsSyncing(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Administrador';
+      const historyEntry = {
+        id: `hc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-res`,
+        fecha: nowIso,
+        usuario: actorName,
+        rol: 'ADMIN' as const,
+        accion: 'RESTAURACION' as const,
+        detalle: 'Registro restaurado desde papelera por el administrador',
+      };
+      const restoredCita: Cita = {
+        ...cita,
+        eliminado: false,
+        eliminadoEn: '',
+        eliminadoPor: '',
+        motivoEliminacion: '',
+        ultimaActividad: nowIso,
+        historialCambios: [...(cita.historialCambios || []), historyEntry].slice(-150),
+      };
+
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'citas', cita.id),
+        cleanFirestoreObject({ ...restoredCita, ownerId: WORKSPACE_ID })
+      );
+
+      const norm = normalizePhoneNumber(cita.clienteCelular);
+      if (norm.length >= 7) {
+        const hash = await hashPhoneSHA256(norm);
+        if (hash) {
+          batch.set(
+            doc(db, 'telefonos_registrados', hash),
+            cleanFirestoreObject({
+              hash,
+              ownerId: WORKSPACE_ID,
+              asistenteOrigenUid: cita.asistenteAuthUid || auth.currentUser.uid,
+              asistenteOrigenId: cita.asistenteId,
+              createdAt: nowIso,
+            }),
+            { merge: true }
+          );
+        }
+      }
+
+      const audit = buildAuditRecord(
+        'PAPELERA_GESTION',
+        `Registro de ${cita.clienteNombre || cita.clienteCelular} (${cita.distritoPropiedad || 'Sin distrito'}) restaurado desde la papelera.`,
+        { asistenteNombre: cita.asistenteNombre }
+      );
+      batch.set(
+        doc(db, 'audit_logs', audit.id),
+        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+      );
+
+      await batch.commit();
+      setCloudOnline(true);
+    } catch (err) {
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
+      handleFirestoreError(err, OperationType.UPDATE, `citas/${cita.id}`);
+      throw err;
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleHardDeleteCita = async (cita: Cita) => {
+    if (userRole !== 'admin' || !auth.currentUser) return;
+    setIsSyncing(true);
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'citas', cita.id));
+
+      const norm = normalizePhoneNumber(cita.clienteCelular);
+      if (norm.length >= 7) {
+        const otherActiveUsesPhone = activeCitas.some(
+          (c) => c.id !== cita.id && normalizePhoneNumber(c.clienteCelular) === norm
+        );
+        if (!otherActiveUsesPhone) {
           const hash = await hashPhoneSHA256(norm);
           if (hash) {
             batch.delete(doc(db, 'telefonos_registrados', hash));
           }
         }
       }
+
+      const audit = buildAuditRecord(
+        'PAPELERA_GESTION',
+        `Eliminación definitiva desde papelera del registro de ${cita.clienteNombre || cita.clienteCelular} (${cita.distritoPropiedad || 'Sin distrito'}).`,
+        { asistenteNombre: cita.asistenteNombre }
+      );
+      batch.set(
+        doc(db, 'audit_logs', audit.id),
+        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+      );
+
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
-      handleFirestoreError(err, OperationType.DELETE, `citas/${id}`);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
+      handleFirestoreError(err, OperationType.DELETE, `citas/${cita.id}`);
+      throw err;
     } finally {
       setIsSyncing(false);
     }
   };
+
+  const handleOpenAlertCita = useCallback(
+    (citaId: string) => {
+      setAlertsPanelOpen(false);
+      setFocusCitaId(citaId);
+      navigateToTab('citas');
+    },
+    [navigateToTab]
+  );
 
   const handlePromoteCitaToOperacion = (cita: Cita) => {
     setPreselectedCitaForOp(cita.id);
@@ -2247,6 +2658,271 @@ export default function App() {
     }
   };
 
+  // --- BONOS DE PROSPECCIÓN (USD / PEN) Y TIPO DE CAMBIO GOOGLE FINANCE ---
+
+  const handleSyncBonosProspeccionFromCitas = async (): Promise<number> => {
+    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) return 0;
+    const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Administrador';
+    const closedBasicoCitas = activeCitas.filter((c) => {
+      const as = asistentes.find((a) => a.id === c.asistenteId);
+      if (!as || !as.activo) return false;
+      if (c.modalidadOrigen === 'COMISION_CIERRE') return false;
+      if (c.estadoCierre !== EstadoCierre.CERRADO) return false;
+      const cierreDate = (c.fechaCierre || '').slice(0, 10);
+      return Boolean(cierreDate && isPeriodUnderNewProspectionScheme(cierreDate, config));
+    });
+
+    const missing = closedBasicoCitas.filter(
+      (c) => !bonosProspeccion.some((b) => b.id === getBonoDocId(c.id) || b.operacionUniqueId === c.id)
+    );
+    if (missing.length === 0) return 0;
+
+    setIsSyncing(true);
+    try {
+      const batch = writeBatch(db);
+      let createdCount = 0;
+      missing.forEach((c) => {
+        const as = asistentes.find((a) => a.id === c.asistenteId);
+        const built = buildOrPreserveProspectionBonus({
+          cita: c,
+          asistente: as,
+          config,
+          actorName,
+        });
+        if (built.created && built.bono) {
+          createdCount++;
+          batch.set(
+            doc(db, 'bonos_prospeccion', built.bono.id),
+            cleanFirestoreObject({ ...built.bono, ownerId: WORKSPACE_ID })
+          );
+        }
+      });
+      if (createdCount > 0) {
+        await batch.commit();
+      }
+      setCloudOnline(true);
+      return createdCount;
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleUpdateBonoHonorarios = async (
+    bono: BonoProspeccion,
+    nuevoEstado: EstadoCobroHonorariosProspeccion,
+    fechaCobro?: string,
+    observacion?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) {
+      return { ok: false, error: 'Solo el administrador puede validar cobro de honorarios.' };
+    }
+    const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Administrador';
+    const result = applyHonorariosUpdateToBono(bono, {
+      estadoCobroHonorarios: nuevoEstado,
+      fechaCobroHonorarios: fechaCobro,
+      observaciones: observacion,
+      adminUser: actorName,
+    });
+    if (!result.ok || !result.bono) {
+      return { ok: false, error: result.error };
+    }
+
+    setIsSyncing(true);
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'bonos_prospeccion', result.bono.id),
+        cleanFirestoreObject({ ...result.bono, ownerId: WORKSPACE_ID })
+      );
+      const audit = buildAuditRecord(
+        'HONORARIOS_PROSPECCION',
+        `Honorarios de ${bono.clienteNombre || bono.operacionUniqueId} actualizados a ${nuevoEstado}. Estado bono: ${result.bono.estadoBono}.`,
+        { asistenteNombre: bono.asistenteNombre }
+      );
+      batch.set(
+        doc(db, 'audit_logs', audit.id),
+        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+      );
+      await batch.commit();
+      setCloudOnline(true);
+      return { ok: true };
+    } catch (err: any) {
+      if (isFirestoreNetworkError(err)) setCloudOnline(false);
+      handleFirestoreError(err, OperationType.UPDATE, `bonos_prospeccion/${bono.id}`);
+      return { ok: false, error: err?.message || 'Error al actualizar estado de honorarios.' };
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleIncludeBonoInLiquidacion = async (
+    bono: BonoProspeccion,
+    liquidacionId: string,
+    liquidacionMes: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) {
+      return { ok: false, error: 'Solo el administrador puede incluir bonos en liquidación.' };
+    }
+    const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Administrador';
+    const result = includeBonoInLiquidation(bono, liquidacionId, liquidacionMes, actorName);
+    if (!result.ok || !result.bono) {
+      return { ok: false, error: result.error };
+    }
+    setIsSyncing(true);
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'bonos_prospeccion', result.bono.id),
+        cleanFirestoreObject({ ...result.bono, ownerId: WORKSPACE_ID })
+      );
+      const audit = buildAuditRecord(
+        'BONO_PROSPECCION',
+        `Bono ${bono.id} (US$ ${bono.montoUsd}) incluido en liquidación ${liquidacionMes}.`,
+        { asistenteNombre: bono.asistenteNombre, mes: liquidacionMes }
+      );
+      batch.set(
+        doc(db, 'audit_logs', audit.id),
+        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+      );
+      await batch.commit();
+      setCloudOnline(true);
+      return { ok: true };
+    } catch (err: any) {
+      if (isFirestoreNetworkError(err)) setCloudOnline(false);
+      return { ok: false, error: err?.message || 'Error al incluir bono en liquidación.' };
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handlePayBonoProspeccion = async (params: {
+    bono: BonoProspeccion;
+    fechaPagoBono: string;
+    tipoCambio: number;
+    tipoCambioMetodo: TipoCambioMetodo;
+    tipoCambioFuente: string;
+    tipoCambioFechaCotizacion?: string;
+    referenciaPago?: string;
+    observacion?: string;
+  }): Promise<{ ok: boolean; error?: string; bono?: BonoProspeccion }> => {
+    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) {
+      return { ok: false, error: 'Solo el administrador puede registrar pagos de bonos.' };
+    }
+    const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Administrador';
+    const nowIso = new Date().toISOString();
+    const res = settleBonoPayment(params.bono, {
+      fechaPago: params.fechaPagoBono,
+      tipoCambioAplicado: params.tipoCambio,
+      tipoCambioFechaCotizacion: params.tipoCambioFechaCotizacion || params.fechaPagoBono,
+      tipoCambioFechaConsulta: nowIso,
+      tipoCambioMetodo: params.tipoCambioMetodo,
+      tipoCambioObservacion: params.observacion,
+      referenciaPago: params.referenciaPago,
+      observaciones: params.observacion,
+      adminUser: actorName,
+    });
+    if (!res.ok || !res.bono) {
+      return { ok: false, error: res.error };
+    }
+
+    const tcRecord: TipoCambioRegistro = {
+      id: `tc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ownerId: WORKSPACE_ID,
+      monedaOrigen: 'USD',
+      monedaDestino: 'PEN',
+      tipoCambio: params.tipoCambio,
+      fechaCotizacion: params.tipoCambioFechaCotizacion || params.fechaPagoBono,
+      fechaHoraConsulta: nowIso,
+      fuente: params.tipoCambioFuente || GOOGLE_FINANCE_USD_PEN_SOURCE,
+      fuenteUrl: GOOGLE_FINANCE_USD_PEN_URL,
+      metodo: params.tipoCambioMetodo,
+      usuario: actorName,
+      observacion: params.observacion,
+      bonoId: res.bono.id,
+      operacionUniqueId: res.bono.operacionUniqueId,
+    };
+
+    setIsSyncing(true);
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'bonos_prospeccion', res.bono.id),
+        cleanFirestoreObject({ ...res.bono, ownerId: WORKSPACE_ID })
+      );
+      batch.set(
+        doc(db, 'tipos_cambio_historial', tcRecord.id),
+        cleanFirestoreObject(tcRecord)
+      );
+      if (params.bono.citaId) {
+        batch.set(
+          doc(db, 'citas', params.bono.citaId),
+          cleanFirestoreObject({
+            estadoCierre: EstadoCierre.LIQUIDADO,
+            montoBono: res.bono.montoSolesDefinitivo,
+          }),
+          { merge: true }
+        );
+      }
+      const audit = buildAuditRecord(
+        'BONO_PROSPECCION',
+        `Pago definitivo de bono ${res.bono.tipoOperacion} (US$ ${res.bono.montoUsd.toFixed(2)} × TC ${res.bono.tipoCambioAplicado} = S/ ${res.bono.montoSolesDefinitivo?.toFixed(2)}) para ${res.bono.asistenteNombre}. Fuente: ${res.bono.tipoCambioFuente} (${res.bono.tipoCambioMetodo}).`,
+        { asistenteNombre: res.bono.asistenteNombre, monto: res.bono.montoSolesDefinitivo }
+      );
+      batch.set(
+        doc(db, 'audit_logs', audit.id),
+        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+      );
+      await batch.commit();
+      setCloudOnline(true);
+      return { ok: true, bono: res.bono };
+    } catch (err: any) {
+      if (isFirestoreNetworkError(err)) setCloudOnline(false);
+      handleFirestoreError(err, OperationType.WRITE, `bonos_prospeccion/${params.bono.id}`);
+      return { ok: false, error: err?.message || 'Error al registrar pago de bono.' };
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleAnnulBonoProspeccion = async (
+    bono: BonoProspeccion,
+    motivo: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) {
+      return { ok: false, error: 'Solo el administrador puede anular bonos no pagados.' };
+    }
+    const actorName = perfilAcceso.nombre || auth.currentUser.email || 'Administrador';
+    const res = annulUnpaidBono(bono, motivo, actorName);
+    if (!res.ok || !res.bono) {
+      return { ok: false, error: res.error };
+    }
+    setIsSyncing(true);
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'bonos_prospeccion', res.bono.id),
+        cleanFirestoreObject({ ...res.bono, ownerId: WORKSPACE_ID })
+      );
+      const audit = buildAuditRecord(
+        'BONO_PROSPECCION',
+        `Bono ${bono.id} (US$ ${bono.montoUsd}) anulado antes de pago. Motivo: ${motivo}.`,
+        { asistenteNombre: bono.asistenteNombre }
+      );
+      batch.set(
+        doc(db, 'audit_logs', audit.id),
+        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+      );
+      await batch.commit();
+      setCloudOnline(true);
+      return { ok: true };
+    } catch (err: any) {
+      if (isFirestoreNetworkError(err)) setCloudOnline(false);
+      return { ok: false, error: err?.message || 'Error al anular bono.' };
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const handleExportBackupJson = async () => {
     if (userRole !== 'admin') return;
     const backup = {
@@ -2256,6 +2932,8 @@ export default function App() {
         asistentes: asistentes.length,
         citas: citas.length,
         liquidaciones: liquidaciones.length,
+        bonos_prospeccion: bonosProspeccion.length,
+        tipos_cambio_historial: tiposCambio.length,
         operaciones_comerciales: operaciones.length,
         datos_economicos_operacion: datosEconomicos.length,
         liquidaciones_comerciales: liquidacionesComerciales.length,
@@ -2267,6 +2945,8 @@ export default function App() {
         asistentes,
         citas,
         liquidaciones,
+        bonos_prospeccion: bonosProspeccion,
+        tipos_cambio_historial: tiposCambio,
         operaciones_comerciales: operaciones,
         datos_economicos_operacion: datosEconomicos,
         liquidaciones_comerciales: liquidacionesComerciales,
@@ -2342,7 +3022,7 @@ export default function App() {
           enqueue((b) => b.set(doc(db, 'citas', c.id), patch, { merge: true }));
         }
 
-        if (hash && !seenHashes.has(hash)) {
+        if (!c.eliminado && hash && !seenHashes.has(hash)) {
           seenHashes.add(hash);
           indexedPhones += 1;
           enqueue((b) =>
@@ -2476,7 +3156,42 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 text-xs">
+            <div className="flex items-center gap-2.5 text-xs relative">
+              {/* Centro interno de alertas de seguimiento */}
+              {(() => {
+                const vencidasCount = seguimientoAlerts.filter((a) => a.severidad === 'vencida').length;
+                const totalAlertsCount = seguimientoAlerts.length;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setAlertsPanelOpen((prev) => !prev)}
+                    className={`relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl border font-bold transition-colors cursor-pointer ${
+                      vencidasCount > 0
+                        ? 'bg-rose-500/15 border-rose-500/40 text-rose-200 hover:bg-rose-500/25'
+                        : totalAlertsCount > 0
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'
+                        : 'bg-[#111A2E] border-[#1E2D4A] text-slate-300 hover:text-white hover:bg-[#16223B]'
+                    }`}
+                    title="Centro de alertas de seguimiento"
+                    id="header_alerts_btn"
+                  >
+                    <Bell className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">Alertas</span>
+                    {totalAlertsCount > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums ${
+                          vencidasCount > 0
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-amber-500 text-slate-950'
+                        }`}
+                      >
+                        {totalAlertsCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })()}
+
               <div className="flex items-center gap-2 bg-[#111A2E] border border-[#1E2D4A] py-1.5 px-3 rounded-xl">
                 <div className="w-6 h-6 rounded-full bg-[#004CE6] text-white flex items-center justify-center text-xs font-bold shrink-0">
                   {(perfilAcceso.nombre || 'U')[0].toUpperCase()}
@@ -2697,20 +3412,28 @@ export default function App() {
           {activeTab === 'dashboard' && (
             <Dashboard
               asistentes={asistentes}
-              citas={citas}
+              citas={activeCitas}
               config={config}
               onNavigateToTab={navigateToTab}
               userRole={userRole}
               userModalidad={userModalidad}
               operaciones={operaciones}
               datosEconomicos={datosEconomicos}
+              bonosProspeccion={bonosProspeccion}
+              liquidaciones={liquidaciones}
+              liquidacionesComerciales={liquidacionesComerciales}
+              alerts={seguimientoAlerts}
+              onOpenAlertCita={handleOpenAlertCita}
+              onSaveConfig={userRole === 'admin' ? handleSaveConfig : undefined}
+              onSoftDeleteCita={userRole === 'admin' ? handleSoftDeleteCita : undefined}
+              onHardDeleteCita={userRole === 'admin' ? handleHardDeleteCita : undefined}
             />
           )}
 
           {activeTab === 'asistentes' && userRole === 'admin' && (
             <AsistentesManager
               asistentes={asistentes}
-              citas={citas}
+              citas={activeCitas}
               liquidaciones={liquidaciones}
               operaciones={operaciones}
               liquidacionesComerciales={liquidacionesComerciales}
@@ -2733,16 +3456,21 @@ export default function App() {
 
           {(activeTab === 'citas' || activeTab === 'registrar') && (
             <CitasManager
-              citas={citas}
+              citas={activeCitas}
+              deletedCitas={deletedCitas}
               asistentes={asistentes}
               config={config}
+              liquidaciones={liquidaciones}
               onSaveCita={handleSaveCita}
-              onDeleteCita={handleDeleteCita}
+              onSoftDeleteCita={handleSoftDeleteCita}
+              onRestoreCita={userRole === 'admin' ? handleRestoreCita : undefined}
+              onHardDeleteCita={userRole === 'admin' ? handleHardDeleteCita : undefined}
               isSyncing={isSyncing}
               userRole={userRole}
               userModalidad={userModalidad}
               currentAsistenteId={perfilAcceso.asistenteId}
               currentAuthUid={auth.currentUser?.uid}
+              currentUserName={perfilAcceso.nombre}
               permisosAsistente={effectivePermisosCitas}
               activeTab={activeTab}
               setActiveTab={navigateToTab}
@@ -2753,12 +3481,14 @@ export default function App() {
                   ? handlePromoteCitaToOperacion
                   : undefined
               }
+              focusCitaId={focusCitaId}
+              onClearFocusCita={() => setFocusCitaId(null)}
             />
           )}
 
           {activeTab === 'calendario' && (
             <CalendarView
-              citas={citas}
+              citas={activeCitas}
               asistentes={asistentes}
               onSaveCita={handleSaveCita}
               userRole={userRole}
@@ -2770,7 +3500,7 @@ export default function App() {
             <OperacionesComerciales
               operaciones={operaciones}
               datosEconomicos={datosEconomicos}
-              citas={citas}
+              citas={activeCitas}
               asistentes={asistentes}
               config={config}
               userRole={userRole}
@@ -2792,14 +3522,25 @@ export default function App() {
           {activeTab === 'liquidacion' && userRole === 'admin' && (
             <ReportesLiquidacion
               asistentes={asistentes}
-              citas={citas}
+              citas={activeCitas}
+              allCitas={citas}
               config={config}
               liquidaciones={liquidaciones}
+              liquidacionesComerciales={liquidacionesComerciales}
+              bonosProspeccion={bonosProspeccion}
+              tiposCambio={tiposCambio}
               auditLogs={auditLogs}
               userRole={userRole}
+              currentUserName={perfilAcceso.nombre}
+              cloudOnline={cloudOnline}
               onLiquidateAppointments={handleLiquidateCitas}
               onUpdateLiquidacion={handleUpdateLiquidacion}
               onDeleteLiquidacion={handleDeleteLiquidacion}
+              onSyncBonosProspeccion={handleSyncBonosProspeccionFromCitas}
+              onUpdateBonoHonorarios={handleUpdateBonoHonorarios}
+              onIncludeBonoInLiquidacion={handleIncludeBonoInLiquidacion}
+              onPayBonoProspeccion={handlePayBonoProspeccion}
+              onAnnulBonoProspeccion={handleAnnulBonoProspeccion}
               isSyncing={isSyncing}
             />
           )}
@@ -2859,9 +3600,10 @@ export default function App() {
             </p>
             {userRole === 'admin' ? (
               <p className="text-xs text-slate-400 tabular-nums">
-                Básico + bonos: RMV S/ {config.rmvVigente.toFixed(2)} · Bono venta S/{' '}
-                {config.bonoVentaPredeterminado.toFixed(2)} · Bono alquiler S/{' '}
-                {config.bonoAlquilerPredeterminado.toFixed(2)} · Comisión por cierre activa
+                Prospección: Básico fijo S/{' '}
+                {getActiveBasicoProspeccionForDate(config, getLocalDateString()).toFixed(2)} · Bonos: Alquiler US${' '}
+                {(config.bonoAlquilerUsd ?? BONO_ALQUILER_USD).toFixed(0)} / Venta US${' '}
+                {(config.bonoVentaUsd ?? BONO_VENTA_USD).toFixed(0)} · Comisión comercial por cierre activa
               </p>
             ) : (
               <p className="text-xs text-slate-400">
@@ -2874,6 +3616,139 @@ export default function App() {
           <p className="text-xs text-slate-400">RE/MAX Power Expo</p>
         </div>
       </footer>
+
+      {alertsPanelOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex justify-end"
+          onClick={() => setAlertsPanelOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-[#0B1120] border-l border-[#1E2D4A] h-full flex flex-col shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-[#1E2D4A] flex items-center justify-between gap-2 bg-[#111A2E]">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-sky-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">Alertas de seguimiento</h3>
+                  <p className="text-[11px] text-slate-400">
+                    {userRole === 'admin'
+                      ? 'Vista consolidada de todo el equipo'
+                      : 'Alertas de sus registros asignados'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAlertsPanelOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#16223B] cursor-pointer"
+                aria-label="Cerrar panel de alertas"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-4 py-2.5 border-b border-[#1E2D4A] flex flex-wrap items-center gap-1.5 bg-[#080D1A]">
+              {(
+                [
+                  { id: 'todas', label: `Todas (${seguimientoAlerts.length})` },
+                  {
+                    id: 'vencida',
+                    label: `Vencidas (${seguimientoAlerts.filter((a) => a.severidad === 'vencida').length})`,
+                  },
+                  {
+                    id: 'proxima',
+                    label: `Próximas (${seguimientoAlerts.filter((a) => a.severidad === 'proxima').length})`,
+                  },
+                  {
+                    id: 'pendiente',
+                    label: `Pendientes (${seguimientoAlerts.filter((a) => a.severidad === 'pendiente').length})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAlertsFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    alertsFilter === tab.id
+                      ? 'bg-[#004CE6] text-white'
+                      : 'bg-[#111A2E] text-slate-300 border border-[#1E2D4A] hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {(() => {
+                const visibleAlerts =
+                  alertsFilter === 'todas'
+                    ? seguimientoAlerts
+                    : seguimientoAlerts.filter((a) => a.severidad === alertsFilter);
+                if (visibleAlerts.length === 0) {
+                  return (
+                    <div className="bg-[#111A2E] border border-[#1E2D4A] rounded-xl p-6 text-center space-y-2">
+                      <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
+                      <p className="text-xs font-bold text-slate-200">Sin alertas en esta categoría</p>
+                      <p className="text-xs text-slate-400">
+                        Todos los seguimientos y citas bajo este filtro se encuentran al día.
+                      </p>
+                    </div>
+                  );
+                }
+                return visibleAlerts.slice(0, 80).map((alerta) => (
+                  <button
+                    key={alerta.id}
+                    type="button"
+                    onClick={() => handleOpenAlertCita(alerta.citaId)}
+                    className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                      alerta.severidad === 'vencida'
+                        ? 'bg-rose-950/25 border-rose-500/35 hover:bg-rose-950/40'
+                        : alerta.severidad === 'proxima'
+                        ? 'bg-amber-950/25 border-amber-500/35 hover:bg-amber-950/40'
+                        : 'bg-[#111A2E] border-[#1E2D4A] hover:bg-[#16223B]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        {alerta.severidad === 'vencida' ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        ) : (
+                          <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        )}
+                        {alerta.titulo}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          alerta.severidad === 'vencida'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : alerta.severidad === 'proxima'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'bg-sky-500/20 text-sky-300'
+                        }`}
+                      >
+                        {getAlertaTipoLabel(alerta.tipo)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-200 font-medium mt-1">
+                      {alerta.clienteNombre} · {alerta.clienteCelular}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">{alerta.detalle}</p>
+                    <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-slate-400">
+                      <span>{alerta.distritoPropiedad}</span>
+                      {userRole === 'admin' && (
+                        <span className="text-sky-300 font-medium">{alerta.asistenteNombre}</span>
+                      )}
+                    </div>
+                  </button>
+                ));
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {logoutModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">

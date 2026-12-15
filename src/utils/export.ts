@@ -10,11 +10,24 @@ import {
   OperacionComercial,
   DatosEconomicosOperacion,
   LiquidacionComercial,
+  LiquidacionMensual,
+  BonoProspeccion,
+  TipoCambioRegistro,
   ConfigGeneral,
 } from '../types';
 import { formatPEN, formatCurrency } from './currency';
-import { formatToDDMMYYYY } from './date';
+import { formatToDDMMYYYY, getLocalDateString } from './date';
 import { getEstadoEconomicoLabel, getRepartoLabel } from './commercial';
+import {
+  getEstadoCaptacionLabel,
+  getEstadoCitaLabel,
+  getEffectiveMotivoCancelacion,
+} from './citaStatus';
+import {
+  getEstadoBonoProspeccionLabel,
+  getEstadoCobroHonorariosLabel,
+} from './prospectionBonuses';
+import type { MonthlyPayrollRow } from './payroll';
 
 /**
  * Generates and downloads an Excel spreadsheet for the monthly payroll of an assistant
@@ -639,4 +652,813 @@ Referencia pago:            ${liq?.referenciaPago || '--'}
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+/**
+ * Exporta registros de prospección, citas y captaciones a Excel (.xlsx).
+ * Respeta filtros activos y permisos del usuario (montos de bono solo para Administrador).
+ */
+export async function exportProspectosToExcel(
+  citas: Cita[],
+  options: {
+    scopeLabel: string;
+    includeFinancials: boolean;
+    userLabel: string;
+    empresa?: string;
+    ruc?: string;
+  }
+) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = options.empresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = options.ruc || '10077932823';
+
+  const headers = [
+    'N°',
+    'Fecha de registro',
+    'Hora registro',
+    'Asistente',
+    'Propietario',
+    'Teléfono',
+    'Distrito',
+    'Dirección / Referencia',
+    'Tipo de inmueble',
+    'Código inmueble',
+    'Operación',
+    'Estado para la cita',
+    'Fecha de cita',
+    'Hora cita',
+    'Próximo seguimiento',
+    'Intentos contacto',
+    'Contacto efectivo',
+    'Estado de captación',
+    'Fecha de cierre',
+    'Motivo de cancelación',
+    'Observaciones',
+    'Enlace anuncio',
+    ...(options.includeFinancials ? ['Bono estimado/generado (S/)'] : []),
+  ];
+
+  const rows = citas.map((c, idx) => {
+    const motivo = getEffectiveMotivoCancelacion(c);
+    const obs = c.notas && c.notas.trim() !== motivo ? c.notas.trim() : '';
+    const baseRow: Array<string | number> = [
+      idx + 1,
+      c.fechaLlamada ? formatToDDMMYYYY(c.fechaLlamada) : '',
+      c.horaLlamada || '',
+      c.asistenteNombre || '',
+      c.clienteNombre || '',
+      c.clienteCelular || '',
+      c.distritoPropiedad || '',
+      c.direccionPropiedad || '',
+      c.tipoPropiedad || '',
+      c.codigoInmueble || '',
+      c.tipoOperacion || '',
+      getEstadoCitaLabel(c.estadoCita),
+      c.fechaCita ? formatToDDMMYYYY(c.fechaCita) : '',
+      c.horaCita || '',
+      c.fechaNuevaLlamada ? formatToDDMMYYYY(c.fechaNuevaLlamada) : '',
+      typeof c.intentosContacto === 'number' ? c.intentosContacto : '',
+      c.contactoEfectivo === true ? 'Sí' : c.contactoEfectivo === false ? 'No' : '',
+      getEstadoCaptacionLabel(c.estadoCierre),
+      c.fechaCierre ? formatToDDMMYYYY(c.fechaCierre) : '',
+      motivo,
+      obs,
+      c.enlaceAnuncio || '',
+    ];
+    if (options.includeFinancials) {
+      baseRow.push(c.modalidadOrigen === 'COMISION_CIERRE' ? 0 : Number(c.montoBono || 0));
+    }
+    return baseRow;
+  });
+
+  const aoa = [
+    [`${empresa} (RUC: ${ruc}) — REPORTE DE REGISTROS DE PROSPECCIÓN`],
+    [`Alcance / Filtros: ${options.scopeLabel}`],
+    [`Generado por: ${options.userLabel}  |  Fecha de generación: ${nowStr}  |  Total registros: ${citas.length}`],
+    [],
+    headers,
+    ...rows,
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [
+    { wch: 5 },
+    { wch: 15 },
+    { wch: 11 },
+    { wch: 24 },
+    { wch: 24 },
+    { wch: 15 },
+    { wch: 18 },
+    { wch: 30 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 11 },
+    { wch: 22 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 20 },
+    { wch: 14 },
+    { wch: 26 },
+    { wch: 30 },
+    { wch: 28 },
+    ...(options.includeFinancials ? [{ wch: 20 }] : []),
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Registros');
+  XLSX.writeFile(wb, `Registros_Prospeccion_${getLocalDateString()}.xlsx`);
+}
+
+/**
+ * Exporta el historial de cambios trazable de un registro individual a Excel (.xlsx).
+ */
+export async function exportHistorialCitaToExcel(cita: Cita) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const entries = [...(cita.historialCambios || [])].sort((a, b) =>
+    b.fecha.localeCompare(a.fecha)
+  );
+
+  const headers = [
+    'Fecha y hora',
+    'Usuario',
+    'Rol',
+    'Acción',
+    'Campo modificado',
+    'Valor anterior',
+    'Valor nuevo',
+    'Detalle',
+  ];
+
+  const rows = entries.map((e) => [
+    e.fecha ? new Date(e.fecha).toLocaleString('es-PE') : '',
+    e.usuario || '',
+    e.rol || '',
+    e.accion || '',
+    e.campo || '',
+    e.valorAnterior || '',
+    e.valorNuevo || '',
+    e.detalle || '',
+  ]);
+
+  const aoa = [
+    ['OSCAR RUSSO · RE/MAX POWER EXPO — HISTORIAL DE CAMBIOS DE REGISTRO'],
+    [
+      `Propietario: ${cita.clienteNombre || 'Sin nombre'} | Teléfono: ${cita.clienteCelular} | Distrito: ${cita.distritoPropiedad || '--'} | ID: ${cita.id}`,
+    ],
+    [`Generado el: ${nowStr} | Eventos registrados: ${entries.length}`],
+    [],
+    headers,
+    ...(rows.length > 0
+      ? rows
+      : [['Sin eventos posteriores registrados en historial automático', '', '', '', '', '', '', '']]),
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [
+    { wch: 20 },
+    { wch: 24 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 24 },
+    { wch: 36 },
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Historial_Cambios');
+  const cleanClient = (cita.clienteNombre || cita.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+  XLSX.writeFile(wb, `Historial_${cleanClient}_${getLocalDateString()}.xlsx`);
+}
+
+export interface ProductividadExportRow {
+  asistente: string;
+  modalidad: string;
+  prospectosUnicos: number;
+  porContactar: number;
+  intentosContacto: number;
+  contactosEfectivos: number;
+  seguimientosPendientes: number;
+  citasAgendadas: number;
+  citasRealizadas: number;
+  citasCanceladas: number;
+  captados: number;
+  negociacion: number;
+  cierres: number;
+  canceladosCaptacion: number;
+  pctCitaSobreProspecto: number;
+  pctCierreSobreCita: number;
+  objetivoCitasMes?: number;
+  pctCumplimientoCitas?: number;
+}
+
+export interface EmbudoStageExportRow {
+  orden: number;
+  etapa: string;
+  cantidad: number;
+  conversionEtapaAnterior: string;
+  conversionDesdeInicio: string;
+  nota?: string;
+}
+
+/**
+ * Exporta productividad por asistente y embudo de conversión comercial a Excel (.xlsx).
+ */
+export async function exportProductividadToExcel(
+  rows: ProductividadExportRow[],
+  funnel: EmbudoStageExportRow[],
+  options: {
+    periodLabel: string;
+    funnelModeLabel: string;
+    userLabel: string;
+    empresa?: string;
+    ruc?: string;
+  }
+) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = options.empresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = options.ruc || '10077932823';
+
+  const prodHeaders = [
+    'Asistente',
+    'Modalidad',
+    'Prospectos únicos',
+    'Por contactar',
+    'Intentos contacto',
+    'Contactos efectivos',
+    'Seguimientos pendientes',
+    'Citas agendadas',
+    'Citas realizadas',
+    'Citas canceladas',
+    'Captados (Promoción)',
+    'En negociación',
+    'Cierres',
+    'Captaciones canceladas',
+    '% Citas / Prospectos',
+    '% Cierres / Citas',
+    'Objetivo citas mes',
+    '% Cumplimiento citas',
+  ];
+
+  const prodRows = rows.map((r) => [
+    r.asistente,
+    r.modalidad,
+    r.prospectosUnicos,
+    r.porContactar,
+    r.intentosContacto,
+    r.contactosEfectivos,
+    r.seguimientosPendientes,
+    r.citasAgendadas,
+    r.citasRealizadas,
+    r.citasCanceladas,
+    r.captados,
+    r.negociacion,
+    r.cierres,
+    r.canceladosCaptacion,
+    `${r.pctCitaSobreProspecto.toFixed(1)}%`,
+    `${r.pctCierreSobreCita.toFixed(1)}%`,
+    r.objetivoCitasMes ?? 'No configurado',
+    typeof r.pctCumplimientoCitas === 'number' ? `${r.pctCumplimientoCitas.toFixed(1)}%` : '--',
+  ]);
+
+  const prodSheet = XLSX.utils.aoa_to_sheet([
+    [`${empresa} (RUC: ${ruc}) — PRODUCTIVIDAD DE ASISTENTES`],
+    [`Periodo / Filtros: ${options.periodLabel}`],
+    [`Generado por: ${options.userLabel}  |  Fecha: ${nowStr}`],
+    [],
+    prodHeaders,
+    ...prodRows,
+  ]);
+  prodSheet['!cols'] = prodHeaders.map((_, i) => ({ wch: i === 0 ? 26 : 16 }));
+
+  const funnelHeaders = [
+    'N°',
+    'Etapa del embudo',
+    'Cantidad',
+    'Conversión vs etapa anterior',
+    'Conversión acumulada',
+    'Observación / Fuente',
+  ];
+  const funnelRows = funnel.map((f) => [
+    f.orden,
+    f.etapa,
+    f.cantidad,
+    f.conversionEtapaAnterior,
+    f.conversionDesdeInicio,
+    f.nota || '',
+  ]);
+
+  const funnelSheet = XLSX.utils.aoa_to_sheet([
+    [`${empresa} — EMBUDO DE CONVERSIÓN COMERCIAL`],
+    [`Periodo / Filtros: ${options.periodLabel}  |  Modo: ${options.funnelModeLabel}`],
+    [`Generado el: ${nowStr}`],
+    [],
+    funnelHeaders,
+    ...funnelRows,
+  ]);
+  funnelSheet['!cols'] = [
+    { wch: 6 },
+    { wch: 28 },
+    { wch: 12 },
+    { wch: 24 },
+    { wch: 22 },
+    { wch: 36 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, prodSheet, 'Productividad');
+  XLSX.utils.book_append_sheet(wb, funnelSheet, 'Embudo_Conversion');
+  XLSX.writeFile(wb, `Productividad_Embudo_${getLocalDateString()}.xlsx`);
+}
+
+/**
+ * Exporta planilla consolidada mensual (Básico + bonos) a Excel (.xlsx).
+ */
+export async function exportPlanillaConsolidadaToExcel(
+  rows: MonthlyPayrollRow[],
+  selectedMonth: string,
+  config?: ConfigGeneral
+) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = config?.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = config?.rucEmpresa || '10077932823';
+
+  const headers = [
+    'Colaborador',
+    'DNI',
+    'Días computados',
+    'Sueldo base (S/)',
+    'Bonos venta (S/)',
+    'Bonos alquiler (S/)',
+    'Total bonos (S/)',
+    'Ajustes autorizados (S/)',
+    'Adelantos adic. (S/)',
+    'Total mensual (S/)',
+    'Quincena prog. (S/)',
+    'Quincena pagada (S/)',
+    'Estado quincena',
+    'Fin mes calc. (S/)',
+    'Fin mes pagado (S/)',
+    'Estado fin mes',
+    'Saldo pendiente (S/)',
+    'RxH Quincena',
+    'RxH Fin de mes',
+    'Revisión administrativa',
+    'Banco',
+    'Cuenta',
+    'CCI',
+  ];
+
+  const dataRows = rows.map((r) => {
+    const ajustesSum = (r.existingLiq?.ajustesAutorizados || []).reduce(
+      (s, a) => s + Number(a.monto || 0),
+      0
+    );
+    return [
+      r.asistente.nombreCompleto,
+      r.asistente.dni,
+      r.diasComputados,
+      r.sueldoBase,
+      r.bonosVenta,
+      r.bonosAlquiler,
+      r.totalBonos,
+      ajustesSum,
+      r.adelantosAdicionales,
+      r.totalMensual + ajustesSum,
+      r.quincenaProgramada,
+      r.quincenaPagada,
+      r.quincenaEstado,
+      r.finMesCalculado,
+      r.finMesPagado,
+      r.finMesEstado,
+      r.saldoPendiente,
+      r.rxhQuincenaEstado === 'recibido'
+        ? `Recibido${r.rxhQuincenaNumero ? ` (${r.rxhQuincenaNumero})` : ''}`
+        : 'Pendiente',
+      r.rxhFinMesEstado === 'recibido'
+        ? `Recibido${r.rxhFinMesNumero ? ` (${r.rxhFinMesNumero})` : ''}`
+        : 'Pendiente',
+      r.existingLiq?.estadoRevision ||
+        (r.saldoPendiente <= 0 && r.totalPagado > 0 ? 'PAGADA' : 'PENDIENTE_REVISION'),
+      r.asistente.banco || '',
+      r.asistente.numeroCuenta || '',
+      r.asistente.cci || '',
+    ];
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet([
+    [`${empresa} (RUC: ${ruc}) — PLANILLA CONSOLIDADA MENSUAL (BÁSICO + BONOS)`],
+    [`Periodo: ${selectedMonth}  |  Generado el: ${nowStr}`],
+    [],
+    headers,
+    ...dataRows,
+  ]);
+  ws['!cols'] = headers.map((_, idx) => ({ wch: idx === 0 ? 26 : 16 }));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Planilla_Consolidada');
+  XLSX.writeFile(wb, `Planilla_Consolidada_${selectedMonth}.xlsx`);
+}
+
+/**
+ * Exporta liquidaciones comerciales consolidadas (Comisión sobre cierre) a Excel (.xlsx),
+ * respetando rol y separando moneda original (PEN / USD) sin conversiones implícitas.
+ */
+export async function exportComisionesConsolidadasToExcel(
+  datosEconomicos: DatosEconomicosOperacion[],
+  liquidaciones: LiquidacionComercial[],
+  options: {
+    includeAdminColumns: boolean;
+    scopeLabel: string;
+    config?: ConfigGeneral;
+  }
+) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = options.config?.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = options.config?.rucEmpresa || '10077932823';
+  const liqMap = new Map(liquidaciones.map((l) => [l.operacionId, l]));
+
+  const headers = [
+    'Código inmueble',
+    'Asistente comercial',
+    'Operación',
+    'Fecha cierre',
+    'Moneda',
+    ...(options.includeAdminColumns
+      ? [
+          'Importe cierre',
+          'Comisión total',
+          'Parte propia',
+          'Oficina RE/MAX',
+          'Oscar inicial',
+          'Oscar final neto',
+        ]
+      : []),
+    'Comisión asistente',
+    'Fecha cobro',
+    'Estado económico',
+    'N° RxH',
+    'Estado RxH',
+    'Fecha pago único',
+    'Referencia pago',
+  ];
+
+  const rows = datosEconomicos.map((d) => {
+    const liq = liqMap.get(d.operacionId);
+    return [
+      d.codigoInmueble,
+      d.asistenteOrigenNombre,
+      d.tipoOperacion,
+      formatToDDMMYYYY(d.fechaCierre),
+      d.moneda,
+      ...(options.includeAdminColumns
+        ? [
+            d.importeCierre,
+            d.comisionTotal,
+            d.partePropia,
+            d.importeOficina,
+            d.importeOscarInicial,
+            d.importeOscarFinal,
+          ]
+        : []),
+      d.importeAsistente,
+      d.fechaCobro ? formatToDDMMYYYY(d.fechaCobro) : '',
+      getEstadoEconomicoLabel(d.estadoEconomico),
+      liq?.rxhNumero || '',
+      liq?.rxhEstado || 'PENDIENTE',
+      liq?.fechaPago ? formatToDDMMYYYY(liq.fechaPago) : '',
+      liq?.referenciaPago || '',
+    ];
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet([
+    [`${empresa} (RUC: ${ruc}) — LIQUIDACIONES COMERCIALES (COMISIÓN SOBRE CIERRE)`],
+    [`Alcance / Filtros: ${options.scopeLabel}  |  Generado el: ${nowStr}`],
+    [],
+    headers,
+    ...rows,
+  ]);
+  ws['!cols'] = headers.map((_, idx) => ({ wch: idx <= 1 ? 22 : 16 }));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Comisiones_Cierre');
+  XLSX.writeFile(wb, `Liquidaciones_Comisiones_${getLocalDateString()}.xlsx`);
+}
+
+export interface DashboardKpiExportRow {
+  seccion: string;
+  indicador: string;
+  valor: string | number;
+  detalle?: string;
+}
+
+/**
+ * Exporta el Dashboard de Prospección o Comercial a Excel (.xlsx) con KPIs y embudo.
+ */
+export async function exportDashboardViewToExcel(params: {
+  viewTitle: string;
+  filePrefix: string;
+  periodLabel: string;
+  filtersLabel: string;
+  userLabel: string;
+  kpiRows: DashboardKpiExportRow[];
+  funnelRows: Array<{
+    orden: number;
+    etapa: string;
+    unidad: string;
+    cantidad: number;
+    pctAnterior: string;
+    pctInicial: string;
+    nota: string;
+  }>;
+  config?: ConfigGeneral;
+}) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = params.config?.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = params.config?.rucEmpresa || '10077932823';
+
+  const kpiSheet = XLSX.utils.aoa_to_sheet([
+    [`${empresa} (RUC: ${ruc}) — ${params.viewTitle.toUpperCase()}`],
+    [`Periodo: ${params.periodLabel}  |  Filtros: ${params.filtersLabel}`],
+    [`Generado por: ${params.userLabel}  |  Fecha: ${nowStr}`],
+    [],
+    ['Sección', 'Indicador', 'Valor', 'Detalle / Nota'],
+    ...params.kpiRows.map((r) => [r.seccion, r.indicador, r.valor, r.detalle || '']),
+  ]);
+  kpiSheet['!cols'] = [{ wch: 24 }, { wch: 36 }, { wch: 22 }, { wch: 42 }];
+
+  const funnelSheet = XLSX.utils.aoa_to_sheet([
+    [`${empresa} — EMBUDO (${params.viewTitle})`],
+    [`Periodo: ${params.periodLabel}`],
+    [],
+    ['N°', 'Etapa', 'Unidad de medida', 'Cantidad', '% vs anterior', '% acumulado', 'Nota'],
+    ...params.funnelRows.map((f) => [
+      f.orden,
+      f.etapa,
+      f.unidad,
+      f.cantidad,
+      f.pctAnterior,
+      f.pctInicial,
+      f.nota,
+    ]),
+  ]);
+  funnelSheet['!cols'] = [
+    { wch: 5 },
+    { wch: 34 },
+    { wch: 24 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 40 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, kpiSheet, 'Indicadores_KPI');
+  XLSX.utils.book_append_sheet(wb, funnelSheet, 'Embudo');
+  XLSX.writeFile(wb, `${params.filePrefix}_${getLocalDateString()}.xlsx`);
+}
+
+/**
+ * Exporta todos los bonos de prospección (USD / PEN) con estado de honorarios y tipo de cambio aplicado.
+ */
+export async function exportBonosProspeccionToExcel(
+  bonos: BonoProspeccion[],
+  options: { scopeLabel: string; config?: ConfigGeneral }
+) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = options.config?.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = options.config?.rucEmpresa || '10077932823';
+
+  const headers = [
+    'ID Bono',
+    'Operación / Código',
+    'Asistente de prospección',
+    'Propietario / Cliente',
+    'Tipo operación',
+    'Fecha cierre',
+    'Estado honorarios',
+    'Fecha cobro honorarios',
+    'Estado del bono',
+    'Monto bono (USD)',
+    'Fecha pago bono',
+    'Tipo cambio USD/PEN',
+    'Método TC',
+    'Fuente TC',
+    'Monto pagado (PEN)',
+    'Liquidación mensual',
+    'Referencia pago',
+    'Motivo anulación / Observación',
+  ];
+
+  const rows = bonos.map((b) => [
+    b.id,
+    b.codigoInmueble || b.operacionUniqueId,
+    b.asistenteNombre,
+    b.clienteNombre || '',
+    b.tipoOperacion,
+    formatToDDMMYYYY(b.fechaCierre),
+    getEstadoCobroHonorariosLabel(b.estadoCobroHonorarios),
+    b.fechaCobroHonorarios ? formatToDDMMYYYY(b.fechaCobroHonorarios) : '',
+    getEstadoBonoProspeccionLabel(b.estadoBono),
+    b.montoUsd,
+    b.fechaPago ? formatToDDMMYYYY(b.fechaPago) : '',
+    typeof b.tipoCambioAplicado === 'number' ? b.tipoCambioAplicado : '',
+    b.tipoCambioMetodo || '',
+    b.tipoCambioFuente || '',
+    typeof b.montoSolesDefinitivo === 'number' ? b.montoSolesDefinitivo : '',
+    b.liquidacionMes || '',
+    b.referenciaPago || '',
+    b.motivoAnulacion || b.observaciones || '',
+  ]);
+
+  const ws = XLSX.utils.aoa_to_sheet([
+    [`${empresa} (RUC: ${ruc}) — REPORTE DE BONOS DE PROSPECCIÓN (USD / PEN)`],
+    [`Alcance: ${options.scopeLabel}  |  Generado el: ${nowStr}`],
+    [],
+    headers,
+    ...rows,
+  ]);
+  ws['!cols'] = headers.map((_, idx) => ({ wch: idx <= 3 ? 22 : 17 }));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Bonos_Prospeccion');
+  XLSX.writeFile(wb, `Bonos_Prospeccion_${getLocalDateString()}.xlsx`);
+}
+
+/**
+ * Exporta el historial auditable de tipos de cambio USD/PEN aplicados (Google Finance / Manual).
+ */
+export async function exportTiposCambioToExcel(
+  registros: TipoCambioRegistro[],
+  config?: ConfigGeneral
+) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = config?.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = config?.rucEmpresa || '10077932823';
+
+  const headers = [
+    'Fecha aplicación',
+    'Fecha y hora registro',
+    'Tipo cambio USD/PEN',
+    'Método',
+    'Fuente',
+    'Fecha cotización fuente',
+    'Bono asociado',
+    'Operación asociada',
+    'Liquidación asociada',
+    'Usuario responsable',
+    'Observación',
+  ];
+
+  const sorted = [...registros].sort((a, b) =>
+    (b.fechaHoraConsulta || '').localeCompare(a.fechaHoraConsulta || '')
+  );
+  const rows = sorted.map((r) => [
+    formatToDDMMYYYY(r.fechaCotizacion),
+    r.fechaHoraConsulta ? new Date(r.fechaHoraConsulta).toLocaleString('es-PE') : '',
+    r.tipoCambio,
+    r.metodo,
+    r.fuente,
+    r.fechaCotizacion || '',
+    r.bonoId || '',
+    r.operacionUniqueId || '',
+    '',
+    r.usuario || '',
+    r.observacion || '',
+  ]);
+
+  const ws = XLSX.utils.aoa_to_sheet([
+    [`${empresa} (RUC: ${ruc}) — HISTORIAL DE TIPOS DE CAMBIO USD/PEN APLICADOS`],
+    [`Generado el: ${nowStr}  |  Total registros: ${rows.length}`],
+    [],
+    headers,
+    ...rows,
+  ]);
+  ws['!cols'] = headers.map((_, idx) => ({ wch: idx === 4 || idx === 10 ? 30 : 18 }));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Tipos_Cambio_USD_PEN');
+  XLSX.writeFile(wb, `Historial_Tipo_Cambio_USD_PEN_${getLocalDateString()}.xlsx`);
+}
+
+/**
+ * Exporta historial consolidado de pagos realizados (Sueldos fijos, Bonos Prospección USD/PEN y Comisiones Comerciales).
+ */
+export async function exportHistorialPagosToExcel(params: {
+  liquidacionesMensuales: LiquidacionMensual[];
+  bonosProspeccion: BonoProspeccion[];
+  liquidacionesComerciales: LiquidacionComercial[];
+  asistentes: Asistente[];
+  config?: ConfigGeneral;
+}) {
+  const XLSX = await import('xlsx');
+  const nowStr = `${new Date().toLocaleDateString('es-PE')} ${new Date().toLocaleTimeString('es-PE')}`;
+  const empresa = params.config?.nombreEmpresa || 'Oscar Russo · RE/MAX Power Expo';
+  const ruc = params.config?.rucEmpresa || '10077932823';
+  const asMap = new Map(params.asistentes.map((a) => [a.id, a.nombreCompleto]));
+
+  const headers = [
+    'Fecha de pago',
+    'Tipo de pago',
+    'Colaborador',
+    'Periodo / Operación',
+    'Moneda',
+    'Importe pagado',
+    'Detalle USD / TC aplicado',
+    'Referencia / RxH',
+  ];
+
+  const rows: Array<Array<string | number>> = [];
+
+  params.liquidacionesMensuales.forEach((l) => {
+    const name = asMap.get(l.asistenteId) || l.asistenteId;
+    if ((l.quincenaPagada || 0) > 0) {
+      rows.push([
+        formatToDDMMYYYY(l.quincenaFechaPago),
+        'Planilla - Quincena',
+        name,
+        l.mes,
+        'PEN',
+        l.quincenaPagada || 0,
+        l.esquemaProspeccionV2 ? 'Básico fijo S/ 1,500' : 'Planilla histórica',
+        l.rxhQuincenaNumero || '',
+      ]);
+    }
+    if ((l.finMesPagado || 0) > 0) {
+      rows.push([
+        formatToDDMMYYYY(l.finMesFechaPago),
+        'Planilla - Fin de mes',
+        name,
+        l.mes,
+        'PEN',
+        l.finMesPagado || 0,
+        l.esquemaProspeccionV2 ? 'Básico fijo S/ 1,500' : 'Planilla histórica',
+        l.rxhFinMesNumero || '',
+      ]);
+    }
+  });
+
+  params.bonosProspeccion
+    .filter((b) => b.estadoBono === 'PAGADO')
+    .forEach((b) => {
+      rows.push([
+        formatToDDMMYYYY(b.fechaPago),
+        `Bono Prospección (${b.tipoOperacion})`,
+        b.asistenteNombre,
+        b.codigoInmueble || b.operacionUniqueId,
+        'PEN',
+        b.montoSolesDefinitivo || 0,
+        `US$ ${b.montoUsd.toFixed(2)} × TC ${b.tipoCambioAplicado ?? '--'} (${b.tipoCambioMetodo || ''})`,
+        b.referenciaPago || '',
+      ]);
+    });
+
+  params.liquidacionesComerciales
+    .filter((lc) => lc.estadoEconomico === 'PAGADA')
+    .forEach((lc) => {
+      rows.push([
+        formatToDDMMYYYY(lc.fechaPago),
+        'Comisión Comercial (Pago único)',
+        lc.asistenteNombre,
+        lc.codigoInmueble,
+        lc.moneda,
+        lc.importeComisionNeto,
+        'Comisión sobre cierre (sin conversión)',
+        [lc.rxhNumero, lc.referenciaPago].filter(Boolean).join(' · '),
+      ]);
+    });
+
+  const ws = XLSX.utils.aoa_to_sheet([
+    [`${empresa} (RUC: ${ruc}) — HISTORIAL CONSOLIDADO DE PAGOS REALIZADOS`],
+    [`Generado el: ${nowStr}  |  Total pagos registrados: ${rows.length}`],
+    [],
+    headers,
+    ...rows,
+  ]);
+  ws['!cols'] = [
+    { wch: 15 },
+    { wch: 28 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 10 },
+    { wch: 16 },
+    { wch: 36 },
+    { wch: 22 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Historial_Pagos');
+  XLSX.writeFile(wb, `Historial_Pagos_${getLocalDateString()}.xlsx`);
+}
+
+
 

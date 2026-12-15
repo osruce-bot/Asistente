@@ -107,6 +107,18 @@
         "fechaNuevaLlamada": { "type": "string", "maxLength": 20 },
         "montoBono": { "type": "number" },
         "notas": { "type": "string", "maxLength": 2000 },
+        "motivoCancelacion": { "type": "string", "maxLength": 200 },
+        "enlaceAnuncio": { "type": "string", "maxLength": 600 },
+        "codigoInmueble": { "type": "string", "maxLength": 60 },
+        "intentosContacto": { "type": "number" },
+        "contactoEfectivo": { "type": "boolean" },
+        "ultimaActividad": { "type": "string", "maxLength": 40 },
+        "autorizacionDuplicadoMotivo": { "type": "string", "maxLength": 500 },
+        "historialCambios": { "type": "array" },
+        "eliminado": { "type": "boolean" },
+        "eliminadoEn": { "type": "string", "maxLength": 40 },
+        "eliminadoPor": { "type": "string", "maxLength": 160 },
+        "motivoEliminacion": { "type": "string", "maxLength": 400 },
         "operacionComercialId": { "type": "string", "maxLength": 128 },
         "ownerId": { "type": "string", "maxLength": 64 }
       },
@@ -149,9 +161,16 @@
         "bonoVentaPredeterminado": { "type": "number" },
         "bonoAlquilerPredeterminado": { "type": "number" },
         "historialRmv": { "type": "array" },
+        "basicoProspeccionVigente": { "type": "number" },
+        "fechaVigenciaNuevoEsquemaProspeccion": { "type": "string", "maxLength": 20 },
+        "historialBasicoProspeccion": { "type": "array" },
+        "bonoAlquilerUsd": { "type": "number" },
+        "bonoVentaUsd": { "type": "number" },
         "permisosAsistente": { "type": "object" },
         "permisosAsistenteComercial": { "type": "object" },
         "historialCondicionesComerciales": { "type": "array" },
+        "objetivosAsistentes": { "type": "object" },
+        "alertasConfig": { "type": "object" },
         "nombreEmpresa": { "type": "string", "maxLength": 160 },
         "rucEmpresa": { "type": "string", "maxLength": 20 },
         "faseMigracion": { "type": "string", "enum": ["FASE_A", "FASE_B"] },
@@ -164,14 +183,20 @@
     },
     "config_operativa": {
       "title": "ConfigOperativa",
-      "description": "Proyección no sensible de marca y permisos operativos legible por asistentes activos",
+      "description": "Proyección no sensible de marca, permisos operativos, objetivos, alertas y vigencia de esquema legible por asistentes activos",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 64 },
         "nombreEmpresa": { "type": "string", "maxLength": 160 },
         "rucEmpresa": { "type": "string", "maxLength": 20 },
         "permisosAsistente": { "type": "object" },
-        "permisosAsistenteComercial": { "type": "object" }
+        "permisosAsistenteComercial": { "type": "object" },
+        "objetivosAsistentes": { "type": "object" },
+        "alertasConfig": { "type": "object" },
+        "basicoProspeccionVigente": { "type": "number" },
+        "fechaVigenciaNuevoEsquemaProspeccion": { "type": "string", "maxLength": 20 },
+        "bonoAlquilerUsd": { "type": "number" },
+        "bonoVentaUsd": { "type": "number" }
       },
       "required": ["ownerId", "nombreEmpresa", "permisosAsistente", "permisosAsistenteComercial"]
     },
@@ -193,6 +218,16 @@
         "banco": { "type": "string", "maxLength": 80 },
         "numeroCuenta": { "type": "string", "maxLength": 60 },
         "cci": { "type": "string", "maxLength": 60 },
+        "estadoRevision": { "type": "string", "enum": ["PENDIENTE_REVISION", "VALIDADA", "PARCIALMENTE_PAGADA", "PAGADA"] },
+        "validadoPor": { "type": "string", "maxLength": 160 },
+        "fechaValidacion": { "type": "string", "maxLength": 40 },
+        "referenciaPago": { "type": "string", "maxLength": 120 },
+        "ajustesAutorizados": { "type": "array" },
+        "esquemaProspeccionV2": { "type": "boolean" },
+        "bonosProspeccionIds": { "type": "array" },
+        "cantidadBonosAlquiler": { "type": "number" },
+        "cantidadBonosVenta": { "type": "number" },
+        "asistenteAuthUid": { "type": "string", "maxLength": 128 },
         "ownerId": { "type": "string", "maxLength": 64 }
       },
       "required": [
@@ -241,6 +276,8 @@
         },
         "fechaCreacion": { "type": "string", "maxLength": 40 },
         "fechaUltimaActualizacion": { "type": "string", "maxLength": 40 },
+        "fechaPrimeraRespuesta": { "type": "string", "maxLength": 40 },
+        "interesadosComerciales": { "type": "array" },
         "historial": { "type": "array" }
       },
       "required": [
@@ -359,7 +396,8 @@
           "enum": [
             "LIQUIDAR_CITAS", "ENTREGA_RHE", "PAGO_PLANILLA", "CONFIG_CAMBIO",
             "OPERACION_COMERCIAL", "COBRO_COMERCIAL", "LIQUIDACION_COMERCIAL",
-            "MIGRACION_SEGURIDAD", "GESTION_COLABORADOR", "OTRO"
+            "MIGRACION_SEGURIDAD", "GESTION_COLABORADOR", "PAPELERA_GESTION",
+            "BONO_PROSPECCION", "HONORARIOS_PROSPECCION", "TIPO_CAMBIO", "OTRO"
           ]
         },
         "timestamp": { "type": "string", "maxLength": 40 },
@@ -372,6 +410,91 @@
         "ownerId": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "action", "timestamp", "details", "usuario", "ownerId"]
+    },
+    "bono_prospeccion": {
+      "title": "BonoProspeccion",
+      "description": "Registro único e inmutable al pago de bono en USD/PEN por operación concretada originada por asistente de prospección",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "operacionUniqueId": { "type": "string", "maxLength": 128 },
+        "citaId": { "type": "string", "maxLength": 128 },
+        "asistenteId": { "type": "string", "maxLength": 128 },
+        "asistenteAuthUid": { "type": "string", "maxLength": 128 },
+        "asistenteNombre": { "type": "string", "maxLength": 160 },
+        "tipoOperacion": { "type": "string", "enum": ["VENTA", "ALQUILER"] },
+        "clienteNombre": { "type": "string", "maxLength": 160 },
+        "distritoPropiedad": { "type": "string", "maxLength": 100 },
+        "direccionPropiedad": { "type": "string", "maxLength": 300 },
+        "tipoPropiedad": { "type": "string", "maxLength": 80 },
+        "codigoInmueble": { "type": "string", "maxLength": 60 },
+        "cerradoPorOtroIntegrante": { "type": "boolean" },
+        "responsableCierreNombre": { "type": "string", "maxLength": 160 },
+        "fechaCierre": { "type": "string", "maxLength": 20 },
+        "estadoCobroHonorarios": { "type": "string", "enum": ["PENDIENTE_COBRO", "COBRO_PARCIAL", "COBRADO"] },
+        "fechaCobroHonorarios": { "type": "string", "maxLength": 20 },
+        "importeHonorariosCobrado": { "type": "number" },
+        "monedaHonorarios": { "type": "string", "enum": ["PEN", "USD"] },
+        "referenciaCobroHonorarios": { "type": "string", "maxLength": 160 },
+        "honorariosValidadoPor": { "type": "string", "maxLength": 200 },
+        "honorariosFechaValidacion": { "type": "string", "maxLength": 40 },
+        "estadoBono": {
+          "type": "string",
+          "enum": ["PENDIENTE_COBRO_HONORARIOS", "HABILITADO_PAGO", "INCLUIDO_LIQUIDACION", "PAGADO", "ANULADO"]
+        },
+        "montoUsd": { "type": "number" },
+        "liquidacionId": { "type": "string", "maxLength": 128 },
+        "liquidacionMes": { "type": "string", "maxLength": 20 },
+        "tipoCambioAplicado": { "type": "number" },
+        "tipoCambioFechaCotizacion": { "type": "string", "maxLength": 20 },
+        "tipoCambioFechaConsulta": { "type": "string", "maxLength": 40 },
+        "tipoCambioFuente": { "type": "string", "maxLength": 120 },
+        "tipoCambioMetodo": { "type": "string", "enum": ["AUTOMATICO", "MANUAL"] },
+        "tipoCambioUsuario": { "type": "string", "maxLength": 200 },
+        "tipoCambioObservacion": { "type": "string", "maxLength": 500 },
+        "montoSolesDefinitivo": { "type": "number" },
+        "fechaPago": { "type": "string", "maxLength": 20 },
+        "pagadoPor": { "type": "string", "maxLength": 200 },
+        "referenciaPago": { "type": "string", "maxLength": 160 },
+        "observaciones": { "type": "string", "maxLength": 1000 },
+        "motivoAnulacion": { "type": "string", "maxLength": 500 },
+        "anuladoPor": { "type": "string", "maxLength": 200 },
+        "fechaAnulacion": { "type": "string", "maxLength": 40 },
+        "historial": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id", "ownerId", "operacionUniqueId", "citaId", "asistenteId",
+        "asistenteNombre", "tipoOperacion", "fechaCierre", "estadoCobroHonorarios",
+        "estadoBono", "montoUsd", "historial", "createdAt", "updatedAt"
+      ]
+    },
+    "tipo_cambio_registro": {
+      "title": "TipoCambioRegistro",
+      "description": "Historial auditable de tipos de cambio USD/PEN consultados o ingresados manualmente con referencia Google Finance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 64 },
+        "monedaOrigen": { "type": "string", "enum": ["USD"] },
+        "monedaDestino": { "type": "string", "enum": ["PEN"] },
+        "tipoCambio": { "type": "number" },
+        "fechaCotizacion": { "type": "string", "maxLength": 20 },
+        "fechaHoraConsulta": { "type": "string", "maxLength": 40 },
+        "fuente": { "type": "string", "maxLength": 120 },
+        "fuenteUrl": { "type": "string", "maxLength": 200 },
+        "metodo": { "type": "string", "enum": ["AUTOMATICO", "MANUAL"] },
+        "usuario": { "type": "string", "maxLength": 200 },
+        "observacion": { "type": "string", "maxLength": 500 },
+        "bonoId": { "type": "string", "maxLength": 128 },
+        "operacionUniqueId": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "id", "ownerId", "monedaOrigen", "monedaDestino", "tipoCambio",
+        "fechaCotizacion", "fechaHoraConsulta", "fuente", "fuenteUrl", "metodo", "usuario"
+      ]
     },
     "boveda_acceso": {
       "title": "BovedaAcceso",
@@ -409,6 +532,8 @@
     "citas/{citaId}": { "schema": "cita", "description": "Registros de prospección y citas de captación" },
     "telefonos_registrados/{phoneHash}": { "schema": "telefono_registrado", "description": "Índice hash SHA-256 sin PII para detección global de duplicados" },
     "liquidaciones/{liquidacionId}": { "schema": "liquidacion", "description": "Planilla mensual exclusiva de modalidad BASICO_BONOS" },
+    "bonos_prospeccion/{bonoId}": { "schema": "bono_prospeccion", "description": "Bonos individuales USD/PEN de prospección con control de honorarios, TC bloqueado y prevención de duplicados" },
+    "tipos_cambio_historial/{tcId}": { "schema": "tipo_cambio_registro", "description": "Historial auditable de cotizaciones USD/PEN de Google Finance aplicadas" },
     "operaciones_comerciales/{operacionId}": { "schema": "operacion_comercial", "description": "Operaciones inmobiliarias de modalidad COMISION_CIERRE" },
     "datos_economicos_operacion/{operacionId}": { "schema": "datos_economicos_operacion", "description": "Snapshot económico en cascada de 5 etapas y cobro efectivo" },
     "liquidaciones_comerciales/{liquidacionId}": { "schema": "liquidacion_comercial", "description": "Liquidaciones de pago único por comisión de cierre y control RxH" },

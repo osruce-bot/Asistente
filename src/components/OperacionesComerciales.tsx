@@ -23,6 +23,7 @@ import {
   ArrowRight,
   Info,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   Asistente,
@@ -32,6 +33,7 @@ import {
   DatosEconomicosOperacion,
   DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
   EstadoOperacionComercial,
+  InteresadoComercialEntry,
   MetodoComision,
   ModalidadColaborador,
   MonedaComercial,
@@ -154,6 +156,20 @@ export default function OperacionesComerciales({
   const [audiovisualNotas, setAudiovisualNotas] = useState('');
   const [portalUrls, setPortalUrls] = useState('');
 
+  // Registro de interesados, visitas a inmuebles y ofertas (métricas comerciales reales)
+  const [leadNombre, setLeadNombre] = useState('');
+  const [leadCelular, setLeadCelular] = useState('');
+  const [leadEstadoAtencion, setLeadEstadoAtencion] =
+    useState<InteresadoComercialEntry['estadoAtencion']>('CONTACTADO');
+  const [leadVisitaEstado, setLeadVisitaEstado] =
+    useState<InteresadoComercialEntry['visitaEstado']>('NINGUNA');
+  const [leadFechaVisita, setLeadFechaVisita] = useState('');
+  const [leadOfertaEstado, setLeadOfertaEstado] =
+    useState<InteresadoComercialEntry['ofertaEstado']>('NINGUNA');
+  const [leadFechaSeguimiento, setLeadFechaSeguimiento] = useState('');
+  const [leadNotas, setLeadNotas] = useState('');
+  const [savingLead, setSavingLead] = useState(false);
+
   // Modal cierre comercial / motor económico (solo Admin)
   const [econModalOp, setEconModalOp] = useState<OperacionComercial | null>(null);
   const [econMoneda, setEconMoneda] = useState<MonedaComercial>('USD');
@@ -183,13 +199,24 @@ export default function OperacionesComerciales({
     return map;
   }, [datosEconomicos]);
 
+  const activeAsistentesIds = useMemo(
+    () => new Set(asistentes.filter((a) => a.activo).map((a) => a.id)),
+    [asistentes]
+  );
+
+  const activeOperaciones = useMemo(
+    () => operaciones.filter((op) => activeAsistentesIds.has(op.asistenteOrigenId)),
+    [operaciones, activeAsistentesIds]
+  );
+
   const commercialCitas = useMemo(() => {
     return citas.filter((c) => {
+      if (!activeAsistentesIds.has(c.asistenteId)) return false;
       if (c.modalidadOrigen === 'COMISION_CIERRE') return true;
       const as = asistentes.find((a) => a.id === c.asistenteId);
       return getEffectiveModalidad(as) === 'COMISION_CIERRE';
     });
-  }, [citas, asistentes]);
+  }, [citas, asistentes, activeAsistentesIds]);
 
   const generateInmuebleCode = () => {
     const year = new Date().getFullYear();
@@ -218,8 +245,8 @@ export default function OperacionesComerciales({
   }, [preselectedCitaId]);
 
   const activeOp = useMemo(
-    () => (activeOpId ? operaciones.find((o) => o.id === activeOpId) || null : null),
-    [activeOpId, operaciones]
+    () => (activeOpId ? activeOperaciones.find((o) => o.id === activeOpId) || null : null),
+    [activeOpId, activeOperaciones]
   );
 
   useEffect(() => {
@@ -474,6 +501,12 @@ export default function OperacionesComerciales({
       ...activeOp,
       estado: nextEstado,
       fechaUltimaActualizacion: nowIso,
+      fechaPrimeraRespuesta:
+        !activeOp.fechaPrimeraRespuesta &&
+        activeOp.estado === EstadoOperacionComercial.PROSPECTO &&
+        nextEstado !== EstadoOperacionComercial.PROSPECTO
+          ? nowIso
+          : activeOp.fechaPrimeraRespuesta,
       fechaCitaAgendada: isReprogramacion ? reprogFecha : activeOp.fechaCitaAgendada,
       horaCitaAgendada: isReprogramacion ? reprogHora : activeOp.horaCitaAgendada,
       fechaCaptacion:
@@ -512,6 +545,107 @@ export default function OperacionesComerciales({
       setErrorMsg(err?.message || 'Error al actualizar la operación.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleAddInteresadoComercial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeOp) return;
+    setErrorMsg('');
+    if (!cloudOnline) {
+      setErrorMsg('Se requiere conexión activa a Firebase para registrar interesados comerciales.');
+      return;
+    }
+    if (!leadNombre.trim()) {
+      setErrorMsg('Ingrese el nombre del interesado o comprador/inquilino.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const entry: InteresadoComercialEntry = {
+      id: `lead-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      nombre: leadNombre.trim(),
+      celular: leadCelular.trim() || undefined,
+      fechaRegistro: nowIso,
+      fechaPrimeraRespuesta: leadEstadoAtencion !== 'PENDIENTE' ? nowIso : undefined,
+      estadoAtencion: leadEstadoAtencion,
+      consultaAtendida: leadEstadoAtencion !== 'PENDIENTE',
+      visitaEstado: leadVisitaEstado,
+      fechaVisita: leadFechaVisita || undefined,
+      ofertaEstado: leadOfertaEstado,
+      fechaOferta: leadOfertaEstado !== 'NINGUNA' ? todayStr : undefined,
+      fechaSeguimiento: leadFechaSeguimiento || undefined,
+      seguimientoCompletado: false,
+      notas: leadNotas.trim() || undefined,
+    };
+
+    const updatedOp: OperacionComercial = {
+      ...activeOp,
+      fechaUltimaActualizacion: nowIso,
+      fechaPrimeraRespuesta: activeOp.fechaPrimeraRespuesta || nowIso,
+      interesadosComerciales: [...(activeOp.interesadosComerciales || []), entry],
+    };
+
+    setSavingLead(true);
+    try {
+      await onSaveOperacion(
+        updatedOp,
+        `Operación ${updatedOp.inmuebleCodigo}: registro de interesado comercial "${entry.nombre}" (Atención: ${entry.estadoAtencion}, Visita: ${entry.visitaEstado}, Oferta: ${entry.ofertaEstado}).`
+      );
+      setLeadNombre('');
+      setLeadCelular('');
+      setLeadEstadoAtencion('CONTACTADO');
+      setLeadVisitaEstado('NINGUNA');
+      setLeadFechaVisita('');
+      setLeadOfertaEstado('NINGUNA');
+      setLeadFechaSeguimiento('');
+      setLeadNotas('');
+      setSuccessMsg('Interesado comercial registrado.');
+      setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo registrar el interesado comercial.');
+    } finally {
+      setSavingLead(false);
+    }
+  };
+
+  const handleQuickUpdateInteresado = async (
+    leadId: string,
+    patch: Partial<InteresadoComercialEntry>,
+    summaryLabel: string
+  ) => {
+    if (!activeOp || !cloudOnline) return;
+    const nowIso = new Date().toISOString();
+    const list = (activeOp.interesadosComerciales || []).map((item) => {
+      if (item.id !== leadId) return item;
+      const nextEstadoAtencion = patch.estadoAtencion || item.estadoAtencion;
+      const nextOferta = patch.ofertaEstado || item.ofertaEstado;
+      return {
+        ...item,
+        ...patch,
+        consultaAtendida: nextEstadoAtencion !== 'PENDIENTE' ? true : item.consultaAtendida,
+        fechaPrimeraRespuesta:
+          item.fechaPrimeraRespuesta || (nextEstadoAtencion !== 'PENDIENTE' ? nowIso : undefined),
+        fechaOferta:
+          item.fechaOferta || (nextOferta !== 'NINGUNA' ? todayStr : undefined),
+        fechaSeguimientoCompletado:
+          patch.seguimientoCompletado ? nowIso : item.fechaSeguimientoCompletado,
+      };
+    });
+    const updatedOp: OperacionComercial = {
+      ...activeOp,
+      fechaUltimaActualizacion: nowIso,
+      interesadosComerciales: list,
+    };
+    setSavingLead(true);
+    try {
+      await onSaveOperacion(
+        updatedOp,
+        `Operación ${updatedOp.inmuebleCodigo}: actualización comercial (${summaryLabel}).`
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Error al actualizar el interesado comercial.');
+    } finally {
+      setSavingLead(false);
     }
   };
 
@@ -674,9 +808,9 @@ export default function OperacionesComerciales({
     }
   };
 
-  // Filtrado de operaciones
+  // Filtrado de operaciones (solo asistentes activos)
   const filteredOps = useMemo(() => {
-    return operaciones
+    return activeOperaciones
       .filter((op) => {
         if (filterEstado !== 'TODOS' && op.estado !== filterEstado) return false;
         if (filterTipo !== 'TODOS' && op.tipoOperacion !== filterTipo) return false;
@@ -694,7 +828,7 @@ export default function OperacionesComerciales({
         );
       })
       .sort((a, b) => b.fechaUltimaActualizacion.localeCompare(a.fechaUltimaActualizacion));
-  }, [operaciones, filterEstado, filterTipo, filterAsistente, searchTerm, isAdmin]);
+  }, [activeOperaciones, filterEstado, filterTipo, filterAsistente, searchTerm, isAdmin]);
 
   const hasActiveFilters =
     searchTerm.trim() !== '' ||
@@ -703,12 +837,12 @@ export default function OperacionesComerciales({
     filterAsistente !== 'TODOS';
 
   const commercialAsistentes = useMemo(
-    () => asistentes.filter((a) => getEffectiveModalidad(a) === 'COMISION_CIERRE'),
+    () => asistentes.filter((a) => a.activo && getEffectiveModalidad(a) === 'COMISION_CIERRE'),
     [asistentes]
   );
 
   const stageSummary = useMemo(() => {
-    const captadas = operaciones.filter((o) =>
+    const captadas = activeOperaciones.filter((o) =>
       [
         EstadoOperacionComercial.CAPTADO,
         EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL,
@@ -717,8 +851,10 @@ export default function OperacionesComerciales({
         EstadoOperacionComercial.NEGOCIACION,
       ].includes(o.estado)
     ).length;
-    const cerradas = operaciones.filter((o) => o.estado === EstadoOperacionComercial.CERRADO).length;
-    const enProspeccion = operaciones.filter((o) =>
+    const cerradas = activeOperaciones.filter(
+      (o) => o.estado === EstadoOperacionComercial.CERRADO
+    ).length;
+    const enProspeccion = activeOperaciones.filter((o) =>
       [
         EstadoOperacionComercial.PROSPECTO,
         EstadoOperacionComercial.CONTACTADO,
@@ -728,8 +864,8 @@ export default function OperacionesComerciales({
         EstadoOperacionComercial.CITA_REALIZADA,
       ].includes(o.estado)
     ).length;
-    return { total: operaciones.length, enProspeccion, captadas, cerradas };
-  }, [operaciones]);
+    return { total: activeOperaciones.length, enProspeccion, captadas, cerradas };
+  }, [activeOperaciones]);
 
   return (
     <div className="space-y-6 animate-fade-in" id="operaciones_comerciales_root">
@@ -867,7 +1003,7 @@ export default function OperacionesComerciales({
               <option value="TODOS">Todos los asistentes comerciales</option>
               {commercialAsistentes.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.nombreCompleto} {!a.activo ? '(Inactivo)' : ''}
+                  {a.nombreCompleto}
                 </option>
               ))}
             </select>
@@ -1459,6 +1595,202 @@ export default function OperacionesComerciales({
                   </>
                 )}
               </form>
+
+              {/* Seguimiento comercial: Interesados, visitas a inmuebles y ofertas */}
+              <div className="p-4 bg-[#0B1120] border border-[#1E2D4A] rounded-xl space-y-3">
+                <div className="flex items-center justify-between border-b border-[#1E2D4A] pb-2">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-emerald-400" />
+                    Interesados, visitas a inmuebles y ofertas ({activeOp.interesadosComerciales?.length || 0})
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Alimenta los KPI comerciales del panel «Inicio»
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={handleAddInteresadoComercial}
+                  className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 bg-[#111A2E] p-3 rounded-xl border border-[#1E2D4A]"
+                >
+                  <input
+                    type="text"
+                    value={leadNombre}
+                    onChange={(e) => setLeadNombre(e.target.value)}
+                    placeholder="Nombre interesado *"
+                    className="sm:col-span-2 py-1.5 px-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={leadCelular}
+                    onChange={(e) => setLeadCelular(e.target.value)}
+                    placeholder="Celular"
+                    className="py-1.5 px-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs tabular-nums"
+                  />
+                  <select
+                    value={leadEstadoAtencion}
+                    onChange={(e) =>
+                      setLeadEstadoAtencion(
+                        e.target.value as InteresadoComercialEntry['estadoAtencion']
+                      )
+                    }
+                    className="py-1.5 px-2 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs"
+                  >
+                    <option value="PENDIENTE">Pendiente</option>
+                    <option value="CONTACTADO">Contactado</option>
+                    <option value="CALIFICADO">Calificado</option>
+                    <option value="DESCARTADO">Descartado</option>
+                  </select>
+                  <select
+                    value={leadVisitaEstado}
+                    onChange={(e) =>
+                      setLeadVisitaEstado(
+                        e.target.value as InteresadoComercialEntry['visitaEstado']
+                      )
+                    }
+                    className="py-1.5 px-2 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs"
+                  >
+                    <option value="NINGUNA">Sin visita</option>
+                    <option value="AGENDADA">Visita agendada</option>
+                    <option value="CONFIRMADA">Visita confirmada</option>
+                    <option value="REALIZADA">Visita realizada</option>
+                    <option value="REPROGRAMADA">Reprogramada</option>
+                    <option value="CANCELADA">Cancelada</option>
+                  </select>
+                  <select
+                    value={leadOfertaEstado}
+                    onChange={(e) =>
+                      setLeadOfertaEstado(
+                        e.target.value as InteresadoComercialEntry['ofertaEstado']
+                      )
+                    }
+                    className="py-1.5 px-2 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs"
+                  >
+                    <option value="NINGUNA">Sin oferta</option>
+                    <option value="RECIBIDA">Oferta recibida</option>
+                    <option value="PENDIENTE_EVALUACION">En evaluación</option>
+                    <option value="ACEPTADA">Oferta aceptada</option>
+                    <option value="RECHAZADA">Rechazada</option>
+                  </select>
+                  <input
+                    type="date"
+                    value={leadFechaVisita}
+                    onChange={(e) => setLeadFechaVisita(e.target.value)}
+                    title="Fecha de visita"
+                    className="sm:col-span-2 py-1.5 px-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs tabular-nums"
+                  />
+                  <input
+                    type="date"
+                    value={leadFechaSeguimiento}
+                    onChange={(e) => setLeadFechaSeguimiento(e.target.value)}
+                    title="Próximo seguimiento"
+                    className="sm:col-span-2 py-1.5 px-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs tabular-nums"
+                  />
+                  <input
+                    type="text"
+                    value={leadNotas}
+                    onChange={(e) => setLeadNotas(e.target.value)}
+                    placeholder="Nota breve"
+                    className="py-1.5 px-2.5 bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingLead || !cloudOnline || !leadNombre.trim()}
+                    className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg font-bold text-xs cursor-pointer"
+                  >
+                    {savingLead ? '...' : '+ Registrar'}
+                  </button>
+                </form>
+
+                {(activeOp.interesadosComerciales || []).length > 0 && (
+                  <div className="divide-y divide-[#1E2D4A] border border-[#1E2D4A] rounded-xl max-h-52 overflow-y-auto">
+                    {(activeOp.interesadosComerciales || []).map((lead) => (
+                      <div
+                        key={lead.id}
+                        className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-white">{lead.nombre}</span>
+                          {lead.celular && (
+                            <span className="text-slate-400 ml-2 tabular-nums">{lead.celular}</span>
+                          )}
+                          <p className="text-[11px] text-slate-400">
+                            {lead.fechaVisita ? `Visita: ${formatToDDMMYYYY(lead.fechaVisita)}` : 'Sin fecha visita'}
+                            {lead.fechaSeguimiento
+                              ? ` · Seg: ${formatToDDMMYYYY(lead.fechaSeguimiento)}`
+                              : ''}
+                            {lead.notas ? ` · ${lead.notas}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={lead.estadoAtencion}
+                            disabled={savingLead || !cloudOnline}
+                            onChange={(e) =>
+                              handleQuickUpdateInteresado(
+                                lead.id,
+                                {
+                                  estadoAtencion: e.target
+                                    .value as InteresadoComercialEntry['estadoAtencion'],
+                                },
+                                `${lead.nombre}: atención → ${e.target.value}`
+                              )
+                            }
+                            className="py-1 px-2 bg-[#111A2E] border border-[#2A3B5C] rounded text-[11px] text-white"
+                          >
+                            <option value="PENDIENTE">Pendiente</option>
+                            <option value="CONTACTADO">Contactado</option>
+                            <option value="CALIFICADO">Calificado</option>
+                            <option value="DESCARTADO">Descartado</option>
+                          </select>
+                          <select
+                            value={lead.visitaEstado}
+                            disabled={savingLead || !cloudOnline}
+                            onChange={(e) =>
+                              handleQuickUpdateInteresado(
+                                lead.id,
+                                {
+                                  visitaEstado: e.target
+                                    .value as InteresadoComercialEntry['visitaEstado'],
+                                },
+                                `${lead.nombre}: visita → ${e.target.value}`
+                              )
+                            }
+                            className="py-1 px-2 bg-[#111A2E] border border-[#2A3B5C] rounded text-[11px] text-sky-300"
+                          >
+                            <option value="NINGUNA">Sin visita</option>
+                            <option value="AGENDADA">Agendada</option>
+                            <option value="CONFIRMADA">Confirmada</option>
+                            <option value="REALIZADA">Realizada</option>
+                            <option value="REPROGRAMADA">Reprogramada</option>
+                            <option value="CANCELADA">Cancelada</option>
+                          </select>
+                          <select
+                            value={lead.ofertaEstado}
+                            disabled={savingLead || !cloudOnline}
+                            onChange={(e) =>
+                              handleQuickUpdateInteresado(
+                                lead.id,
+                                {
+                                  ofertaEstado: e.target
+                                    .value as InteresadoComercialEntry['ofertaEstado'],
+                                },
+                                `${lead.nombre}: oferta → ${e.target.value}`
+                              )
+                            }
+                            className="py-1 px-2 bg-[#111A2E] border border-[#2A3B5C] rounded text-[11px] text-amber-300"
+                          >
+                            <option value="NINGUNA">Sin oferta</option>
+                            <option value="RECIBIDA">Recibida</option>
+                            <option value="PENDIENTE_EVALUACION">En evaluación</option>
+                            <option value="ACEPTADA">Aceptada</option>
+                            <option value="RECHAZADA">Rechazada</option>
+                          </select>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Historial append-only */}
               <div className="space-y-2">

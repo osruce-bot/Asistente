@@ -5,8 +5,10 @@
 
 import {
   Asistente,
+  BonoProspeccion,
   Cita,
   ConfigGeneral,
+  DEFAULT_BASICO_PROSPECCION,
   EstadoCierre,
   LiquidacionMensual,
   PagoBloqueEstado,
@@ -16,6 +18,14 @@ import {
   TramoSalarialAplicado,
 } from '../types';
 import { formatToDDMMYYYY, getLocalDateString } from './date';
+import {
+  calculateProspectionRemunerationSummary,
+  getActiveBasicoProspeccionForDate,
+  getEffectiveBasicoProspeccionHistory,
+  getEffectiveNewSchemeDate,
+  isPeriodUnderNewProspectionScheme,
+  ProspectionRemunerationSummary,
+} from './prospectionBonuses';
 
 /**
  * Redondeo monetario estándar a 2 decimales (S/ 0.01).
@@ -282,25 +292,74 @@ export function calculateProportionalSalaryForMonth(
 }
 
 /**
- * Determina si un colaborador utiliza el esquema de RMV estándar o tiene un sueldo base personalizado,
- * aplicando el prorrateo por fecha de ingreso en ambos casos.
+ * Determina la retribución básica mensual de un colaborador de prospección para un mes YYYY-MM:
+ * - Para periodos a partir de la fecha de vigencia del nuevo esquema: utiliza la retribución básica
+ *   fija de prospección (S/ 1,500.00, independiente de la RMV). No cambia si varía la RMV en Perú.
+ * - Para periodos históricos anteriores: conserva el historial de RMV vigente de esa fecha sin recalcular.
+ * - Respeta un sueldo personalizado explícito únicamente si fue definido distinto a RMV/1130/1500.
  */
 export function resolveCollaboratorSalaryForMonth(
   asistente: Asistente,
   mesYYYYMM: string,
   config: ConfigGeneral
-): ProportionalSalaryResult & { esPersonalizado: boolean } {
-  const history = getEffectiveRmvHistory(config);
-  const currentRmv = getActiveRmvForDate(history, getLocalDateString(), config.rmvVigente);
-  const knownRmvs = new Set<number>([config.rmvVigente, currentRmv, ...history.map((h) => h.monto)]);
+): ProportionalSalaryResult & { esPersonalizado: boolean; esquemaFijoProspeccion: boolean } {
+  const underNewScheme = isPeriodUnderNewProspectionScheme(mesYYYYMM, config);
 
-  const usesStandardRmv = !asistente.sueldoBasico || knownRmvs.has(asistente.sueldoBasico);
+  if (underNewScheme) {
+    const fixedHistory = getEffectiveBasicoProspeccionHistory(config);
+    const fixedAsRmvEntries: RmvHistoryEntry[] = fixedHistory.map((item) => ({
+      id: item.id,
+      monto: item.monto,
+      fechaVigencia: item.fechaVigencia,
+      observacion: item.observacion,
+      fechaRegistro: item.fechaRegistro,
+    }));
+    const legacyHistory = getEffectiveRmvHistory(config);
+    const schemeStart = getEffectiveNewSchemeDate(config);
+    // Combinar historial previo (solo si el cambio ocurre a mitad del mes) con el nuevo esquema fijo independiente de RMV
+    const mergedHistory: RmvHistoryEntry[] = [
+      ...legacyHistory.filter((h) => h.fechaVigencia < schemeStart),
+      ...fixedAsRmvEntries,
+    ];
+    const currentFixed =
+      getActiveBasicoProspeccionForDate(config, getLocalDateString()) ??
+      config.basicoProspeccionVigente ??
+      DEFAULT_BASICO_PROSPECCION;
 
-  if (usesStandardRmv) {
-    const prop = calculateProportionalSalaryForMonth(mesYYYYMM, history, config.rmvVigente, {
-      fechaIngreso: asistente.fechaIngreso,
-    });
-    return { ...prop, esPersonalizado: false };
+    const knownStandardValues = new Set<number>([
+      1130,
+      DEFAULT_BASICO_PROSPECCION,
+      config.rmvVigente,
+      currentFixed,
+      ...legacyHistory.map((h) => h.monto),
+      ...fixedHistory.map((h) => h.monto),
+    ]);
+
+    const usesStandardFixed = !asistente.sueldoBasico || knownStandardValues.has(asistente.sueldoBasico);
+    if (usesStandardFixed) {
+      const prop = calculateProportionalSalaryForMonth(mesYYYYMM, mergedHistory, currentFixed, {
+        fechaIngreso: asistente.fechaIngreso,
+      });
+      return { ...prop, esPersonalizado: false, esquemaFijoProspeccion: true };
+    }
+  } else {
+    const history = getEffectiveRmvHistory(config);
+    const currentRmv = getActiveRmvForDate(history, `${mesYYYYMM}-15`, config.rmvVigente);
+    const knownRmvs = new Set<number>([
+      1130,
+      config.rmvVigente,
+      currentRmv,
+      ...history.map((h) => h.monto),
+    ]);
+
+    const usesStandardRmv = !asistente.sueldoBasico || knownRmvs.has(asistente.sueldoBasico);
+
+    if (usesStandardRmv) {
+      const prop = calculateProportionalSalaryForMonth(mesYYYYMM, history, config.rmvVigente, {
+        fechaIngreso: asistente.fechaIngreso,
+      });
+      return { ...prop, esPersonalizado: false, esquemaFijoProspeccion: false };
+    }
   }
 
   // Sueldo personalizado explícito del colaborador: se respeta monto y se prorratea si ingresó en el mes
@@ -324,6 +383,7 @@ export function resolveCollaboratorSalaryForMonth(
         diasComputados: 0,
         notaProrrateo: `Ingreso registrado el ${formatToDDMMYYYY(rawIngreso)} (posterior al periodo consultado).`,
         esPersonalizado: true,
+        esquemaFijoProspeccion: underNewScheme,
       };
     }
 
@@ -339,6 +399,7 @@ export function resolveCollaboratorSalaryForMonth(
         diasComputados: 0,
         notaProrrateo: `Ingreso registrado el ${formatToDDMMYYYY(rawIngreso)} (día 31): bajo mes comercial de 30 días corresponde 0 días en este periodo.`,
         esPersonalizado: true,
+        esquemaFijoProspeccion: underNewScheme,
       };
     }
 
@@ -384,6 +445,7 @@ export function resolveCollaboratorSalaryForMonth(
         diasComputados,
         notaProrrateo: `Ingreso el ${formatToDDMMYYYY(rawIngreso)}: cálculo proporcional sobre ${diasComputados} días comerciales (Q1: ${q1Dias} d., Q2: ${q2Dias} d.).`,
         esPersonalizado: true,
+        esquemaFijoProspeccion: underNewScheme,
       };
     }
   }
@@ -419,6 +481,7 @@ export function resolveCollaboratorSalaryForMonth(
     prorrateadoPorIngreso: false,
     diasComputados: 30,
     esPersonalizado: true,
+    esquemaFijoProspeccion: underNewScheme,
   };
 }
 
@@ -438,6 +501,7 @@ export interface MonthlyPayrollRow {
   asistente: Asistente;
   esPersonalizado: boolean;
   esCerradaHistorica: boolean;
+  esquemaProspeccionV2: boolean;
   sueldoBase: number;
   sueldoQ1: number;
   sueldoQ2: number;
@@ -449,6 +513,9 @@ export interface MonthlyPayrollRow {
   notaProrrateo?: string;
   closedCitas: Cita[];
   liquidatedCitas: Cita[];
+  // Bonos del nuevo esquema USD/PEN vinculados al colaborador en el periodo
+  bonosProspeccionPeriodo: BonoProspeccion[];
+  remuneracionV2Summary?: ProspectionRemunerationSummary;
   bonosVenta: number;
   bonosAlquiler: number;
   bonosPendientes: number;
@@ -490,7 +557,9 @@ export function buildMonthlyPayrollRow(
   mesYYYYMM: string,
   citas: Cita[],
   config: ConfigGeneral,
-  existingLiq?: LiquidacionMensual
+  existingLiq?: LiquidacionMensual,
+  bonosProspeccionAll: BonoProspeccion[] = [],
+  referentialExchangeRate?: number | null
 ): MonthlyPayrollRow {
   const assistantCitas = citas.filter(
     (c) => c.asistenteId === asistente.id && c.fechaCierre && c.fechaCierre.startsWith(mesYYYYMM)
@@ -498,9 +567,18 @@ export function buildMonthlyPayrollRow(
   const closedCitas = assistantCitas.filter((c) => c.estadoCierre === EstadoCierre.CERRADO);
   const liquidatedCitas = assistantCitas.filter((c) => c.estadoCierre === EstadoCierre.LIQUIDADO);
 
+  const bonosPeriodo = bonosProspeccionAll.filter((b) => {
+    if (b.asistenteId !== asistente.id || b.estadoBono === 'ANULADO') return false;
+    if (b.liquidacionMes) return b.liquidacionMes === mesYYYYMM;
+    if (b.fechaPago) return b.fechaPago.startsWith(mesYYYYMM);
+    if (b.fechaCobroHonorarios) return b.fechaCobroHonorarios.startsWith(mesYYYYMM);
+    return (b.fechaCierre || '').startsWith(mesYYYYMM);
+  });
+
   const isLegacyClosed =
     !!existingLiq &&
     existingLiq.estado === 'PAGADO' &&
+    !existingLiq.esquemaProspeccionV2 &&
     (existingLiq.cerradaHistorica || existingLiq.finMesEstado === undefined);
 
   if (existingLiq && isLegacyClosed) {
@@ -553,6 +631,7 @@ export function buildMonthlyPayrollRow(
       asistente,
       esPersonalizado: false,
       esCerradaHistorica: true,
+      esquemaProspeccionV2: false,
       sueldoBase,
       sueldoQ1,
       sueldoQ2,
@@ -562,6 +641,7 @@ export function buildMonthlyPayrollRow(
       diasComputados: legacyDias,
       closedCitas,
       liquidatedCitas,
+      bonosProspeccionPeriodo: bonosPeriodo,
       bonosVenta,
       bonosAlquiler,
       bonosPendientes: round2(closedCitas.reduce((s, c) => s + c.montoBono, 0)),
@@ -595,26 +675,55 @@ export function buildMonthlyPayrollRow(
 
   // Cálculo dinámico para periodo activo o en curso
   const salaryCalc = resolveCollaboratorSalaryForMonth(asistente, mesYYYYMM, config);
+  const useV2Scheme = salaryCalc.esquemaFijoProspeccion;
 
-  const allCitasInMonth = [...closedCitas, ...liquidatedCitas];
-  const bonosVenta = round2(
-    allCitasInMonth
-      .filter((c) => c.tipoOperacion === TipoOperacionCita.VENTA)
-      .reduce((s, c) => s + c.montoBono, 0)
-  );
-  const bonosAlquiler = round2(
-    allCitasInMonth
-      .filter((c) => c.tipoOperacion === TipoOperacionCita.ALQUILER)
-      .reduce((s, c) => s + c.montoBono, 0)
-  );
-  const bonosPendientes = round2(closedCitas.reduce((s, c) => s + c.montoBono, 0));
-  const bonosLiquidados = round2(liquidatedCitas.reduce((s, c) => s + c.montoBono, 0));
-  const totalBonos = round2(bonosPendientes + bonosLiquidados);
+  let bonosVenta = 0;
+  let bonosAlquiler = 0;
+  let bonosPendientes = 0;
+  let bonosLiquidados = 0;
+  let totalBonos = 0;
+  let remuneracionV2Summary: ProspectionRemunerationSummary | undefined;
+
+  if (useV2Scheme) {
+    // Nuevo esquema: los bonos definitivos provienen exclusivamente de bonos_prospeccion pagados (TC propio congelado)
+    // Los bonos pendientes de cobro de honorarios NUNCA se suman como exigibles ni pagados.
+    remuneracionV2Summary = calculateProspectionRemunerationSummary({
+      retribucionBasica: salaryCalc.sueldoBase,
+      basicoPagadoPen: round2((existingLiq?.quincenaPagada || 0) + (existingLiq?.finMesPagado || 0)),
+      bonos: bonosPeriodo,
+      referentialExchangeRate,
+    });
+    bonosVenta = remuneracionV2Summary.bonosVentaPagadosPen;
+    bonosAlquiler = remuneracionV2Summary.bonosAlquilerPagadosPen;
+    bonosLiquidados = remuneracionV2Summary.totalBonosPagadosPen;
+    bonosPendientes = round2(
+      (remuneracionV2Summary.bonosHabilitadosReferencialPen || 0) +
+        (remuneracionV2Summary.bonosIncluidosReferencialPen || 0)
+    );
+    totalBonos = remuneracionV2Summary.totalBonosPagadosPen;
+  } else {
+    // Periodo histórico anterior a la vigencia del nuevo esquema
+    const allCitasInMonth = [...closedCitas, ...liquidatedCitas];
+    bonosVenta = round2(
+      allCitasInMonth
+        .filter((c) => c.tipoOperacion === TipoOperacionCita.VENTA)
+        .reduce((s, c) => s + c.montoBono, 0)
+    );
+    bonosAlquiler = round2(
+      allCitasInMonth
+        .filter((c) => c.tipoOperacion === TipoOperacionCita.ALQUILER)
+        .reduce((s, c) => s + c.montoBono, 0)
+    );
+    bonosPendientes = round2(closedCitas.reduce((s, c) => s + c.montoBono, 0));
+    bonosLiquidados = round2(liquidatedCitas.reduce((s, c) => s + c.montoBono, 0));
+    totalBonos = round2(bonosPendientes + bonosLiquidados);
+  }
+
   const adelantosAdicionales = round2(existingLiq?.adelantosAdicionales ?? 0);
 
   const totalMensual = round2(salaryCalc.sueldoBase + totalBonos);
 
-  // Por defecto, quincena programada = sueldoQ1 (50% RMV sin variaciones)
+  // Por defecto, quincena programada = sueldoQ1 (50% del básico mensual)
   const defaultQuincena = salaryCalc.sueldoQ1;
   const quincenaProgramada = round2(
     existingLiq?.quincenaProgramada !== undefined
@@ -631,7 +740,7 @@ export function buildMonthlyPayrollRow(
   );
 
   const finMesCalculado = round2(
-    Math.max(0, totalMensual - adelantosAdicionales - quincenaProgramada)
+    Math.max(0, (useV2Scheme ? salaryCalc.sueldoBase : totalMensual) - adelantosAdicionales - quincenaProgramada)
   );
   const finMesPagado = round2(
     existingLiq?.finMesPagado !== undefined
@@ -641,7 +750,10 @@ export function buildMonthlyPayrollRow(
       : 0
   );
 
-  const totalPagado = round2(quincenaPagada + finMesPagado + adelantosAdicionales);
+  // En el nuevo esquema, los bonos pagados individualmente se contabilizan como efectivamente pagados junto al básico
+  const totalPagado = round2(
+    quincenaPagada + finMesPagado + adelantosAdicionales + (useV2Scheme ? totalBonos : 0)
+  );
   const saldoPendiente = round2(Math.max(0, totalMensual - totalPagado));
 
   const quincenaEstado =
@@ -653,6 +765,7 @@ export function buildMonthlyPayrollRow(
     asistente,
     esPersonalizado: salaryCalc.esPersonalizado,
     esCerradaHistorica: false,
+    esquemaProspeccionV2: useV2Scheme,
     sueldoBase: salaryCalc.sueldoBase,
     sueldoQ1: salaryCalc.sueldoQ1,
     sueldoQ2: salaryCalc.sueldoQ2,
@@ -664,6 +777,8 @@ export function buildMonthlyPayrollRow(
     notaProrrateo: salaryCalc.notaProrrateo,
     closedCitas,
     liquidatedCitas,
+    bonosProspeccionPeriodo: bonosPeriodo,
+    remuneracionV2Summary,
     bonosVenta,
     bonosAlquiler,
     bonosPendientes,

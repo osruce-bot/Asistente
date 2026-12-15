@@ -51,6 +51,7 @@ import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
 import {
   exportCommercialSettlementToPDF,
   exportCommercialSettlementToTXT,
+  exportComisionesConsolidadasToExcel,
 } from '../utils/export';
 import { uploadCommercialDocument } from '../lib/firebase';
 
@@ -481,9 +482,29 @@ export default function LiquidacionComisiones({
           </p>
         </div>
 
-        <span className="px-3 py-1.5 bg-[#0B1120] border border-emerald-500/35 rounded-xl text-xs font-bold text-emerald-300 shrink-0">
-          Modalidad: Comisión sobre cierre
-        </span>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={filteredEconomicos.length === 0}
+            onClick={() =>
+              exportComisionesConsolidadasToExcel(filteredEconomicos, liquidacionesComerciales, {
+                includeAdminColumns: isAdmin,
+                scopeLabel: hasFilters
+                  ? `Filtrado (${filteredEconomicos.length} registros)`
+                  : `Consolidado (${filteredEconomicos.length} registros)`,
+                config,
+              })
+            }
+            className="px-3.5 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+            id="comisiones_export_excel_btn"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Exportar Excel (.xlsx)
+          </button>
+          <span className="px-3 py-1.5 bg-[#0B1120] border border-emerald-500/35 rounded-xl text-xs font-bold text-emerald-300">
+            Modalidad: Comisión sobre cierre
+          </span>
+        </div>
       </div>
 
       {/* Alertas */}

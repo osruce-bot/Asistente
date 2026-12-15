@@ -22,18 +22,30 @@ import {
   Download,
   ShieldAlert,
   Banknote,
+  Printer,
+  ShieldCheck,
+  AlertTriangle,
+  PlusCircle,
+  X,
 } from 'lucide-react';
 import {
   Asistente,
   Cita,
   ConfigGeneral,
   LiquidacionMensual,
+  LiquidacionComercial,
+  BonoProspeccion,
+  TipoCambioRegistro,
+  EstadoCobroHonorariosProspeccion,
+  TipoCambioMetodo,
   AuditLog,
   PagoBloqueEstado,
   RxhEstado,
+  AjusteLiquidacionMensual,
+  EstadoCierre,
 } from '../types';
 import { formatPEN } from '../utils/currency';
-import { exportCitasToPDF } from '../utils/export';
+import { exportCitasToPDF, exportPlanillaConsolidadaToExcel } from '../utils/export';
 import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
 import { capitalizeWords, maskSensitiveNumber } from '../utils/string';
 import {
@@ -43,14 +55,21 @@ import {
   round2,
 } from '../utils/payroll';
 import { isBasicoBonos } from '../utils/commercial';
+import ProspectionBonusesPanel from './ProspectionBonusesPanel';
 
 interface ReportesLiquidacionProps {
   asistentes: Asistente[];
   citas: Cita[];
+  allCitas?: Cita[];
   config: ConfigGeneral;
   liquidaciones?: LiquidacionMensual[];
+  liquidacionesComerciales?: LiquidacionComercial[];
+  bonosProspeccion?: BonoProspeccion[];
+  tiposCambio?: TipoCambioRegistro[];
   auditLogs?: AuditLog[];
   userRole?: 'admin' | 'asistente' | null;
+  currentUserName?: string;
+  cloudOnline?: boolean;
   onLiquidateAppointments: (
     asistenteId: string,
     mes: string,
@@ -63,6 +82,32 @@ interface ReportesLiquidacionProps {
   ) => void;
   onUpdateLiquidacion?: (liq: LiquidacionMensual, customAudit?: Partial<AuditLog>) => void;
   onDeleteLiquidacion?: (liqId: string) => void;
+  onSyncBonosProspeccion?: () => Promise<number>;
+  onUpdateBonoHonorarios?: (
+    bono: BonoProspeccion,
+    nuevoEstado: EstadoCobroHonorariosProspeccion,
+    fechaCobro?: string,
+    observacion?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onIncludeBonoInLiquidacion?: (
+    bono: BonoProspeccion,
+    liquidacionId: string,
+    liquidacionMes: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onPayBonoProspeccion?: (params: {
+    bono: BonoProspeccion;
+    fechaPagoBono: string;
+    tipoCambio: number;
+    tipoCambioMetodo: TipoCambioMetodo;
+    tipoCambioFuente: string;
+    tipoCambioFechaCotizacion?: string;
+    referenciaPago?: string;
+    observacion?: string;
+  }) => Promise<{ ok: boolean; error?: string; bono?: BonoProspeccion }>;
+  onAnnulBonoProspeccion?: (
+    bono: BonoProspeccion,
+    motivo: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   isSyncing: boolean;
 }
 
@@ -96,12 +141,23 @@ const getRxhBadgeClass = (estado: RxhEstado) =>
 export default function ReportesLiquidacion({
   asistentes,
   citas,
+  allCitas,
   config,
   liquidaciones = [],
+  liquidacionesComerciales = [],
+  bonosProspeccion = [],
+  tiposCambio = [],
   userRole = 'admin',
+  currentUserName = 'Administrador',
+  cloudOnline = true,
   onLiquidateAppointments,
   onUpdateLiquidacion,
   onDeleteLiquidacion,
+  onSyncBonosProspeccion,
+  onUpdateBonoHonorarios,
+  onIncludeBonoInLiquidacion,
+  onPayBonoProspeccion,
+  onAnnulBonoProspeccion,
 }: ReportesLiquidacionProps) {
   if (userRole !== 'admin') {
     return (
@@ -167,6 +223,12 @@ export default function ReportesLiquidacion({
   const [editCci, setEditCci] = useState<string>('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  // Modal de ajuste autorizado auditado (Sección 11)
+  const [ajusteRow, setAjusteRow] = useState<MonthlyPayrollRow | null>(null);
+  const [ajusteMonto, setAjusteMonto] = useState<string>('');
+  const [ajusteMotivo, setAjusteMotivo] = useState<string>('');
+  const [ajusteError, setAjusteError] = useState<string>('');
+
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 4000);
@@ -178,32 +240,62 @@ export default function ReportesLiquidacion({
     [citas]
   );
 
-  // Colaboradores relevantes en el periodo: solo modalidad BASICO_BONOS (activos + inactivos con liquidación o citas)
-  const relevantAsistentes = useMemo(() => {
-    const map = new Map<string, Asistente>();
-    asistentes.forEach((as) => {
-      if (!isBasicoBonos(as)) return;
-      const hasLiq = liquidaciones.some((l) => l.asistenteId === as.id && l.mes === selectedMonth);
-      const hasCitas = citasBasicoBonos.some(
-        (c) => c.asistenteId === as.id && c.fechaCierre?.startsWith(selectedMonth)
-      );
-      if (as.activo || hasLiq || hasCitas) {
-        map.set(as.id, as);
-      }
-    });
-    return Array.from(map.values());
-  }, [asistentes, liquidaciones, citasBasicoBonos, selectedMonth]);
+  // Colaboradores en planilla: exclusivamente asistentes activos de modalidad BASICO_BONOS
+  const relevantAsistentes = useMemo(
+    () => asistentes.filter((as) => as.activo && isBasicoBonos(as)),
+    [asistentes]
+  );
+
+  const activeAsistentesIds = useMemo(
+    () => new Set(asistentes.filter((as) => as.activo).map((as) => as.id)),
+    [asistentes]
+  );
+
+  const activeBasicoIds = useMemo(
+    () => new Set(relevantAsistentes.map((as) => as.id)),
+    [relevantAsistentes]
+  );
+
+  const activeBonosProspeccion = useMemo(
+    () => bonosProspeccion.filter((b) => activeBasicoIds.has(b.asistenteId)),
+    [bonosProspeccion, activeBasicoIds]
+  );
+
+  const activeLiquidaciones = useMemo(
+    () => liquidaciones.filter((l) => activeBasicoIds.has(l.asistenteId)),
+    [liquidaciones, activeBasicoIds]
+  );
+
+  const activeLiquidacionesComerciales = useMemo(
+    () => liquidacionesComerciales.filter((l) => activeAsistentesIds.has(l.asistenteId)),
+    [liquidacionesComerciales, activeAsistentesIds]
+  );
 
   const payrollRows = useMemo<MonthlyPayrollRow[]>(() => {
     return relevantAsistentes
       .filter((as) => selectedAsistenteId === 'TODOS' || as.id === selectedAsistenteId)
       .map((as) => {
-        const existingLiq = liquidaciones.find(
+        const existingLiq = activeLiquidaciones.find(
           (l) => l.asistenteId === as.id && l.mes === selectedMonth
         );
-        return buildMonthlyPayrollRow(as, selectedMonth, citasBasicoBonos, config, existingLiq);
+        return buildMonthlyPayrollRow(
+          as,
+          selectedMonth,
+          citasBasicoBonos,
+          config,
+          existingLiq,
+          activeBonosProspeccion
+        );
       });
-  }, [relevantAsistentes, selectedAsistenteId, liquidaciones, selectedMonth, citasBasicoBonos, config]);
+  }, [
+    relevantAsistentes,
+    selectedAsistenteId,
+    activeLiquidaciones,
+    selectedMonth,
+    citasBasicoBonos,
+    config,
+    activeBonosProspeccion,
+  ]);
 
   // Resumen superior (8 tarjetas)
   const periodSummary = useMemo(() => {
@@ -326,7 +418,69 @@ export default function ReportesLiquidacion({
       rxhFinMesEstado: rxhFEst,
       rxhFinMesFecha: patch.rxhFinMesFecha ?? row.rxhFinMesFecha,
       rxhFinMesNumero: patch.rxhFinMesNumero ?? row.rxhFinMesNumero,
+
+      // Control administrativo de revisión y ajustes autorizados (Sección 11)
+      estadoRevision:
+        patch.estadoRevision ??
+        (overallEstado === 'PAGADO' ? 'PAGADA' : base?.estadoRevision || 'PENDIENTE_REVISION'),
+      validadoPor: patch.validadoPor ?? base?.validadoPor,
+      fechaValidacion: patch.fechaValidacion ?? base?.fechaValidacion,
+      referenciaPago: patch.referenciaPago ?? base?.referenciaPago,
+      ajustesAutorizados: patch.ajustesAutorizados ?? base?.ajustesAutorizados ?? [],
     };
+  };
+
+  const handleValidateLiquidacion = (row: MonthlyPayrollRow) => {
+    if (!onUpdateLiquidacion) return;
+    const nowIso = new Date().toISOString();
+    const updated = buildUpdatedLiqFromRow(row, {
+      estadoRevision: 'VALIDADA',
+      validadoPor: currentUserName,
+      fechaValidacion: nowIso,
+    });
+    onUpdateLiquidacion(updated, {
+      action: 'PAGO_PLANILLA',
+      details: `Liquidación de ${row.asistente.nombreCompleto} (${selectedMonth}) marcada como Validada por ${currentUserName}.`,
+      monto: row.totalMensual,
+    });
+    showToast(`Liquidación de ${row.asistente.nombreCompleto} validada.`);
+  };
+
+  const handleConfirmAjusteAutorizado = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ajusteRow || !onUpdateLiquidacion) return;
+    const montoNum = round2(parseFloat(ajusteMonto));
+    if (!Number.isFinite(montoNum) || montoNum === 0) {
+      setAjusteError('Ingrese un monto distinto de cero (puede ser positivo o negativo).');
+      return;
+    }
+    if (ajusteMotivo.trim().length < 6) {
+      setAjusteError('Ingrese un motivo claro del ajuste autorizado (mínimo 6 caracteres).');
+      return;
+    }
+
+    const nuevoAjuste: AjusteLiquidacionMensual = {
+      id: `ajm-${Date.now().toString(36)}`,
+      fecha: new Date().toISOString(),
+      monto: montoNum,
+      motivo: ajusteMotivo.trim(),
+      usuario: currentUserName,
+    };
+
+    const existingAjustes = ajusteRow.existingLiq?.ajustesAutorizados || [];
+    const updated = buildUpdatedLiqFromRow(ajusteRow, {
+      ajustesAutorizados: [...existingAjustes, nuevoAjuste],
+    });
+    onUpdateLiquidacion(updated, {
+      action: 'PAGO_PLANILLA',
+      details: `Ajuste autorizado (${formatPEN(montoNum)}) para ${ajusteRow.asistente.nombreCompleto} (${selectedMonth}). Motivo: ${nuevoAjuste.motivo}.`,
+      monto: montoNum,
+    });
+    setAjusteRow(null);
+    setAjusteMonto('');
+    setAjusteMotivo('');
+    setAjusteError('');
+    showToast('Ajuste autorizado registrado en la liquidación y auditoría.');
   };
 
   // Ajustar monto programado de quincena y adelantos
@@ -654,18 +808,18 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
     });
   };
 
-  // Años disponibles para filtro de historial
+  // Años disponibles para filtro de historial (solo asistentes activos)
   const availableYears = useMemo(() => {
     const years = new Set<string>([String(new Date().getFullYear())]);
-    liquidaciones.forEach((l) => {
+    activeLiquidaciones.forEach((l) => {
       if (l.mes && l.mes.length >= 4) years.add(l.mes.slice(0, 4));
     });
     return Array.from(years).sort((a, b) => b.localeCompare(a));
-  }, [liquidaciones]);
+  }, [activeLiquidaciones]);
 
-  // Historial filtrado (6 criterios)
+  // Historial filtrado (6 criterios, solo asistentes activos)
   const filteredHistory = useMemo(() => {
-    return [...liquidaciones]
+    return [...activeLiquidaciones]
       .sort((a, b) => b.mes.localeCompare(a.mes))
       .filter((liq) => {
         if (histFilterAsistente !== 'TODOS' && liq.asistenteId !== histFilterAsistente) return false;
@@ -716,7 +870,7 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
         return true;
       });
   }, [
-    liquidaciones,
+    activeLiquidaciones,
     histFilterAsistente,
     histFilterMes,
     histFilterAnio,
@@ -820,6 +974,27 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => exportPlanillaConsolidadaToExcel(payrollRows, selectedMonth, config)}
+            disabled={payrollRows.length === 0}
+            className="px-3.5 py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+            id="planilla_export_excel_btn"
+          >
+            <Download className="w-4 h-4" />
+            Exportar Excel (.xlsx)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="px-3.5 py-2.5 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 cursor-pointer print:hidden"
+            title="Imprimir resumen de planilla"
+          >
+            <Printer className="w-4 h-4 text-sky-400" />
+            Imprimir
+          </button>
         </div>
       </div>
 
@@ -883,6 +1058,24 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
         </div>
       </div>
 
+      {/* Panel de Control de Honorarios, Bonos USD/PEN y Tipo de Cambio Google Finance */}
+      <ProspectionBonusesPanel
+        bonos={activeBonosProspeccion}
+        tiposCambio={tiposCambio}
+        asistentes={relevantAsistentes}
+        liquidaciones={activeLiquidaciones}
+        liquidacionesComerciales={activeLiquidacionesComerciales}
+        config={config}
+        selectedMonth={selectedMonth}
+        cloudOnline={cloudOnline}
+        onSyncBonos={onSyncBonosProspeccion}
+        onUpdateHonorarios={onUpdateBonoHonorarios}
+        onIncludeInLiquidacion={onIncludeBonoInLiquidacion}
+        onPayBono={onPayBonoProspeccion}
+        onAnnulBono={onAnnulBonoProspeccion}
+        onNotify={showToast}
+      />
+
       {/* Fichas detalladas por colaborador */}
       <div className="space-y-5" id="payroll_table_card">
         {payrollRows.length === 0 ? (
@@ -931,6 +1124,25 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
             const alertRxhQ = (row.quincenaPagada > 0 || row.quincenaEstado !== 'pendiente') && row.rxhQuincenaEstado === 'pendiente';
             const alertRxhF = (row.finMesPagado > 0 || row.finMesEstado !== 'pendiente') && row.rxhFinMesEstado === 'pendiente';
 
+            const revEstado =
+              row.saldoPendiente <= 0 && row.totalPagado > 0
+                ? 'PAGADA'
+                : row.existingLiq?.estadoRevision || 'PENDIENTE_REVISION';
+            const ajustesList = row.existingLiq?.ajustesAutorizados || [];
+            const ajustesTotal = round2(ajustesList.reduce((s, a) => s + Number(a.monto || 0), 0));
+
+            // Detección de cambios posteriores al pago en citas ya liquidadas (sin alterar pagos previos)
+            const citasLookup = allCitas || citas;
+            const driftedCitas = (row.existingLiq?.citasLiquidadasIds || [])
+              .map((cid) => citasLookup.find((c) => c.id === cid))
+              .filter(
+                (c): c is Cita =>
+                  Boolean(c) &&
+                  (c!.eliminado === true ||
+                    (c!.estadoCierre !== EstadoCierre.LIQUIDADO &&
+                      c!.estadoCierre !== EstadoCierre.CERRADO))
+              );
+
             return (
               <div
                 key={row.asistente.id}
@@ -944,6 +1156,21 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                       <h3 className="text-base font-bold text-white">
                         {row.asistente.nombreCompleto}
                       </h3>
+                      <span
+                        className={`px-2 py-0.5 rounded text-xs font-bold border ${
+                          revEstado === 'PAGADA'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : revEstado === 'VALIDADA'
+                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                        }`}
+                      >
+                        {revEstado === 'PAGADA'
+                          ? 'Liquidación pagada'
+                          : revEstado === 'VALIDADA'
+                          ? 'Validada'
+                          : 'Pendiente de revisión'}
+                      </span>
                       {row.esCerradaHistorica && (
                         <span className="px-2 py-0.5 rounded text-xs font-bold bg-blue-500/15 text-blue-300 border border-blue-500/35">
                           Liquidación histórica cerrada
@@ -968,6 +1195,14 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                     <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
                       DNI: {row.asistente.dni} · {row.asistente.cargo} · Ingreso:{' '}
                       {formatToDDMMYYYY(row.asistente.fechaIngreso)}
+                      {row.existingLiq?.validadoPor && (
+                        <>
+                          {' · '}
+                          <span className="text-sky-300">
+                            Validada por {row.existingLiq.validadoPor}
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
 
@@ -980,6 +1215,19 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                 </div>
 
                 <div className="p-5 space-y-5">
+                  {driftedCitas.length > 0 && (
+                    <div className="p-3.5 bg-amber-950/35 border border-amber-500/45 rounded-xl flex items-start gap-2.5 text-xs text-amber-200">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-amber-300">
+                          Alerta de revisión posterior al pago ({driftedCitas.length} registro{driftedCitas.length === 1 ? '' : 's'})
+                        </p>
+                        <p className="mt-0.5 text-amber-100/90">
+                          Se detectó que {driftedCitas.map((c) => `${c.clienteNombre || c.clienteCelular} (${c.eliminado ? 'en papelera' : 'estado revertido'})`).join(', ')} cambió de estado después de haberse liquidado. El pago histórico no ha sido alterado; evalúe si corresponde registrar un ajuste autorizado.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                   {/* Bloque A: Desglose de remuneración y bonos */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 bg-[#0B1120] p-4 rounded-xl border border-[#1E2D4A]">
                     <div>
@@ -1520,6 +1768,46 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                     </div>
                   </div>
 
+                  {/* Ajustes autorizados auditados (si existen) */}
+                  {ajustesList.length > 0 && (
+                    <div className="bg-[#0B1120] border border-[#1E2D4A] rounded-xl p-3.5 space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-200">
+                          Ajustes autorizados registrados ({ajustesList.length})
+                        </span>
+                        <span
+                          className={`font-bold tabular-nums ${
+                            ajustesTotal >= 0 ? 'text-emerald-400' : 'text-rose-300'
+                          }`}
+                        >
+                          Neto ajustes: {ajustesTotal >= 0 ? '+' : ''}
+                          {formatPEN(ajustesTotal)}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        {ajustesList.map((aj) => (
+                          <div
+                            key={aj.id}
+                            className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 border-t border-[#1E2D4A]/60 pt-1"
+                          >
+                            <span>
+                              {new Date(aj.fecha).toLocaleDateString('es-PE')} ·{' '}
+                              <strong className="text-white">{aj.motivo}</strong> ({aj.usuario})
+                            </span>
+                            <span
+                              className={`font-bold tabular-nums ${
+                                aj.monto >= 0 ? 'text-emerald-400' : 'text-rose-300'
+                              }`}
+                            >
+                              {aj.monto >= 0 ? '+' : ''}
+                              {formatPEN(aj.monto)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Barra inferior de acciones del colaborador */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1E2D4A]">
                     <div className="text-xs text-slate-400">
@@ -1529,6 +1817,31 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {revEstado === 'PENDIENTE_REVISION' && (
+                        <button
+                          type="button"
+                          onClick={() => handleValidateLiquidacion(row)}
+                          className="px-3 py-2 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          Validar liquidación
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAjusteRow(row);
+                          setAjusteMonto('');
+                          setAjusteMotivo('');
+                          setAjusteError('');
+                        }}
+                        className="px-3 py-2 bg-[#16223B] hover:bg-[#1E2D4A] border border-[#2A3B5C] text-slate-200 text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5"
+                      >
+                        <PlusCircle className="w-3.5 h-3.5 text-sky-400" />
+                        Ajuste autorizado
+                      </button>
+
                       <button
                         type="button"
                         onClick={() =>
@@ -1667,7 +1980,7 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
             </p>
           </div>
           <span className="text-xs bg-[#16223B] text-slate-200 px-3 py-1 rounded-lg border border-[#2A3B5C] tabular-nums">
-            Mostrando {filteredHistory.length} de {liquidaciones.length}
+            Mostrando {filteredHistory.length} de {activeLiquidaciones.length}
           </span>
         </div>
 
@@ -1680,7 +1993,7 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
               className="px-2.5 py-2 text-xs bg-[#111A2E] border border-[#2A3B5C] rounded-lg text-white"
             >
               <option value="TODOS">Todos los colaboradores</option>
-              {asistentes.map((as) => (
+              {relevantAsistentes.map((as) => (
                 <option key={as.id} value={as.id}>
                   {as.nombreCompleto}
                 </option>
@@ -2108,6 +2421,86 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                 Confirmar liquidación de bonos
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de registro de ajuste autorizado (Sección 11) */}
+      {ajusteRow && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-[#111A2E] rounded-2xl border border-[#1E2D4A] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-4 bg-[#0B1120] text-white flex justify-between items-center border-b border-[#1E2D4A]">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <PlusCircle className="w-4 h-4 text-sky-400" />
+                Registrar ajuste autorizado
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAjusteRow(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmAjusteAutorizado} className="p-5 space-y-4 text-xs">
+              <p className="text-slate-300 leading-relaxed">
+                Colaborador: <strong className="text-white">{ajusteRow.asistente.nombreCompleto}</strong> · Periodo{' '}
+                <strong className="text-white">{selectedMonth}</strong>. El ajuste quedará auditado sin alterar las fórmulas base de RMV ni los pagos históricos registrados.
+              </p>
+
+              {ajusteError && (
+                <div className="p-3 bg-rose-950/40 border border-rose-500/40 rounded-lg text-rose-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{ajusteError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-bold text-slate-300 mb-1">
+                  Monto del ajuste en S/ (positivo o negativo) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={ajusteMonto}
+                  onChange={(e) => setAjusteMonto(e.target.value)}
+                  placeholder="Ej. 150.00 o -80.00"
+                  className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white tabular-nums focus:outline-none focus:border-sky-400"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-300 mb-1">
+                  Motivo obligatorio (para auditoría) *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={ajusteMotivo}
+                  onChange={(e) => setAjusteMotivo(e.target.value)}
+                  placeholder="Indique el sustento o corrección autorizada..."
+                  className="w-full px-3 py-2 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAjusteRow(null)}
+                  className="px-4 py-2 font-bold text-slate-300 bg-[#16223B] hover:bg-[#1E2D4A] rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 font-bold text-white bg-[#004CE6] hover:bg-[#003EC2] rounded-lg cursor-pointer"
+                >
+                  Guardar ajuste
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
