@@ -99,6 +99,18 @@ import {
 import { decryptVaultPassword, encryptVaultPassword } from './utils/vaultCrypto';
 import { buildSeguimientoAlerts, getAlertaTipoLabel } from './utils/alerts';
 import { buildCitaChangeEntries } from './utils/citaHistory';
+import {
+  sanitizeAsistenteForFirestore,
+  sanitizeAuditLogForFirestore,
+  sanitizeBonoProspeccionForFirestore,
+  sanitizeCitaForFirestore,
+  sanitizeConfigGeneralForFirestore,
+  sanitizeDatosEconomicosForFirestore,
+  sanitizeLiquidacionComercialForFirestore,
+  sanitizeLiquidacionForFirestore,
+  sanitizeOperacionForFirestore,
+  sanitizeTipoCambioForFirestore,
+} from './utils/firestoreSanitizer';
 
 // Firebase Integrations
 import {
@@ -108,6 +120,8 @@ import {
   handleFirestoreError,
   cleanFirestoreObject,
   isFirestoreNetworkError,
+  isFirestorePermissionError,
+  formatFirestoreUserError,
   OperationType,
   testConnection,
   normalizeLoginIdentifier,
@@ -382,6 +396,7 @@ export default function App() {
   const unsubscribersRef = useRef<Array<() => void>>([]);
   const activeUidRef = useRef<string | null>(null);
   const isBootstrappingRef = useRef<boolean>(false);
+  const autoRescheduledKeysRef = useRef<Set<string>>(new Set());
 
   const userRole: 'admin' | 'asistente' | null = useMemo(() => {
     if (!perfilAcceso || !perfilAcceso.activo) return null;
@@ -559,7 +574,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'asistentes'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as Asistente);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as Asistente));
               setAsistentes(list);
               writeScopedCache(uid, 'asistentes', list);
               setCloudOnline(true);
@@ -573,7 +588,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'citas'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as Cita);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as Cita));
               setCitas(list);
               writeScopedCache(uid, 'citas', list);
             },
@@ -586,7 +601,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'liquidaciones'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as LiquidacionMensual);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as LiquidacionMensual));
               setLiquidaciones(list);
               writeScopedCache(uid, 'liquidaciones', list);
             },
@@ -599,7 +614,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'operaciones_comerciales'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as OperacionComercial);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as OperacionComercial));
               setOperaciones(list);
               writeScopedCache(uid, 'operaciones', list);
             },
@@ -612,7 +627,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'datos_economicos_operacion'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as DatosEconomicosOperacion);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as DatosEconomicosOperacion));
               setDatosEconomicos(list);
               writeScopedCache(uid, 'datos_economicos', list);
             },
@@ -625,7 +640,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'liquidaciones_comerciales'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as LiquidacionComercial);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as LiquidacionComercial));
               setLiquidacionesComerciales(list);
               writeScopedCache(uid, 'liquidaciones_comerciales', list);
             },
@@ -638,7 +653,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'perfiles_acceso'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as PerfilAcceso);
+              const list = snap.docs.map((d) => ({ ...d.data(), uid: d.id } as PerfilAcceso));
               setPerfilesAcceso(list);
             },
             (err) => handleFirestoreError(err, OperationType.LIST, 'perfiles_acceso')
@@ -650,7 +665,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'boveda_accesos'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as BovedaAcceso);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as BovedaAcceso));
               setBovedaAccesos(list);
             },
             (err) => handleFirestoreError(err, OperationType.LIST, 'boveda_accesos')
@@ -663,7 +678,7 @@ export default function App() {
             query(collection(db, 'audit_logs'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
               const list = snap.docs
-                .map((d) => d.data() as AuditLog)
+                .map((d) => ({ ...d.data(), id: d.id } as AuditLog))
                 .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
               setAuditLogs(list);
               writeScopedCache(uid, 'audit_logs', list);
@@ -677,7 +692,7 @@ export default function App() {
           onSnapshot(
             query(collection(db, 'bonos_prospeccion'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as BonoProspeccion);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as BonoProspeccion));
               setBonosProspeccion(list);
               writeScopedCache(uid, 'bonos_prospeccion', list);
             },
@@ -691,7 +706,7 @@ export default function App() {
             query(collection(db, 'tipos_cambio_historial'), where('ownerId', '==', WORKSPACE_ID)),
             (snap) => {
               const list = snap.docs
-                .map((d) => d.data() as TipoCambioRegistro)
+                .map((d) => ({ ...d.data(), id: d.id } as TipoCambioRegistro))
                 .sort((a, b) => (b.fechaHoraConsulta || '').localeCompare(a.fechaHoraConsulta || ''));
               setTiposCambio(list);
               writeScopedCache(uid, 'tipos_cambio_historial', list);
@@ -748,7 +763,7 @@ export default function App() {
               doc(db, 'asistentes', perfil.asistenteId),
               (snap) => {
                 if (snap.exists()) {
-                  const ownAs = snap.data() as Asistente;
+                  const ownAs = { ...snap.data(), id: snap.id } as Asistente;
                   setAsistentes([ownAs]);
                   writeScopedCache(uid, 'asistentes', [ownAs]);
                 } else {
@@ -769,7 +784,7 @@ export default function App() {
               where('asistenteAuthUid', '==', uid)
             ),
             (snap) => {
-              const list = snap.docs.map((d) => d.data() as Cita);
+              const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as Cita));
               setCitas(list);
               writeScopedCache(uid, 'citas', list);
             },
@@ -792,7 +807,7 @@ export default function App() {
                 where('asistenteOrigenUid', '==', uid)
               ),
               (snap) => {
-                const list = snap.docs.map((d) => d.data() as OperacionComercial);
+                const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as OperacionComercial));
                 setOperaciones(list);
                 writeScopedCache(uid, 'operaciones', list);
               },
@@ -809,7 +824,7 @@ export default function App() {
                 where('asistenteOrigenUid', '==', uid)
               ),
               (snap) => {
-                const list = snap.docs.map((d) => d.data() as DatosEconomicosOperacion);
+                const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as DatosEconomicosOperacion));
                 setDatosEconomicos(list);
                 writeScopedCache(uid, 'datos_economicos', list);
               },
@@ -826,7 +841,7 @@ export default function App() {
                 where('asistenteAuthUid', '==', uid)
               ),
               (snap) => {
-                const list = snap.docs.map((d) => d.data() as LiquidacionComercial);
+                const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as LiquidacionComercial));
                 setLiquidacionesComerciales(list);
                 writeScopedCache(uid, 'liquidaciones_comerciales', list);
               },
@@ -845,7 +860,7 @@ export default function App() {
                 where('asistenteAuthUid', '==', uid)
               ),
               (snap) => {
-                const list = snap.docs.map((d) => d.data() as BonoProspeccion);
+                const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as BonoProspeccion));
                 setBonosProspeccion(list);
                 writeScopedCache(uid, 'bonos_prospeccion', list);
               },
@@ -882,6 +897,11 @@ export default function App() {
         }
 
         const refreshedUser = auth.currentUser || currentUser;
+        try {
+          await refreshedUser.getIdToken(true);
+        } catch {
+          // continuar con el token vigente si no hay red
+        }
         const emailLower = (refreshedUser.email || '').trim().toLowerCase();
 
         // Verificación de correo obligatoria únicamente para la cuenta administradora principal
@@ -1014,27 +1034,39 @@ export default function App() {
     };
   }, [clearAllListeners, resetAllDataState, resolveAuthenticatedProfile]);
 
-  // Reprogramación automática al día de hoy de re-llamadas vencidas
+  // Reprogramación automática al día de hoy de re-llamadas vencidas (con guardia anti-bucle y sanitización)
   useEffect(() => {
     if (!auth.currentUser || !perfilAcceso || !citas || citas.length === 0) return;
-    const todayStr = getLocalDateString();
-    const expiredIds = citas
-      .filter(
-        (c) =>
-          !c.eliminado &&
-          c.estadoCita === EstadoCita.REPROGRAMAR &&
-          (!c.fechaNuevaLlamada || c.fechaNuevaLlamada < todayStr)
-      )
-      .map((c) => c.id);
+    const canAutoReschedule =
+      perfilAcceso.role === 'ADMIN' ||
+      Boolean(
+        config.permisosAsistente?.puedeEditarRegistros ||
+          config.permisosAsistente?.puedeReprogramarCalendario
+      );
+    if (!canAutoReschedule) return;
 
-    if (expiredIds.length === 0) return;
+    const todayStr = getLocalDateString();
+    const expiredCitas = citas.filter((c) => {
+      if (c.eliminado) return false;
+      if (perfilAcceso.role !== 'ADMIN' && c.estadoCierre === EstadoCierre.LIQUIDADO) return false;
+      if (c.estadoCita !== EstadoCita.REPROGRAMAR) return false;
+      if (c.fechaNuevaLlamada && c.fechaNuevaLlamada >= todayStr) return false;
+      const key = `${c.id}:${todayStr}`;
+      return !autoRescheduledKeysRef.current.has(key);
+    });
+
+    if (expiredCitas.length === 0) return;
 
     const batch = writeBatch(db);
-    expiredIds.forEach((id) => {
-      batch.set(doc(db, 'citas', id), { fechaNuevaLlamada: todayStr }, { merge: true });
+    expiredCitas.forEach((c) => {
+      autoRescheduledKeysRef.current.add(`${c.id}:${todayStr}`);
+      batch.set(
+        doc(db, 'citas', c.id),
+        sanitizeCitaForFirestore({ ...c, fechaNuevaLlamada: todayStr }, c.id)
+      );
     });
     batch.commit().catch(() => {});
-  }, [citas, perfilAcceso]);
+  }, [citas, perfilAcceso, config.permisosAsistente]);
 
   // --- AUTENTICACIÓN ---
 
@@ -1165,7 +1197,9 @@ export default function App() {
   // --- RRHH ---
 
   const handleSaveAsistente = async (as: Asistente) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede guardar datos de colaboradores.');
+    }
     setIsSyncing(true);
     try {
       const nowIso = new Date().toISOString();
@@ -1174,11 +1208,8 @@ export default function App() {
         modalidad: getEffectiveModalidad(as),
       };
       const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'asistentes', payload.id),
-        cleanFirestoreObject({ ...payload, ownerId: WORKSPACE_ID })
-      );
-      if (payload.authUid) {
+      batch.set(doc(db, 'asistentes', payload.id), sanitizeAsistenteForFirestore(payload));
+      if (payload.authUid && perfilesAcceso.some((p) => p.uid === payload.authUid)) {
         batch.set(
           doc(db, 'perfiles_acceso', payload.authUid),
           cleanFirestoreObject({
@@ -1193,21 +1224,27 @@ export default function App() {
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.WRITE, `asistentes/${as.id}`);
+      throw new Error(formatFirestoreUserError(err, 'No se pudo guardar el colaborador.'));
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleToggleAsistenteActivo = async (as: Asistente, nextActivo: boolean) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede cambiar el estado de un colaborador.');
+    }
     setIsSyncing(true);
     try {
       const nowIso = new Date().toISOString();
       const updatedAs: Asistente = {
         ...as,
         activo: nextActivo,
+        modalidad: getEffectiveModalidad(as),
       };
       const audit = buildAuditRecord(
         'GESTION_COLABORADOR',
@@ -1215,40 +1252,55 @@ export default function App() {
         { asistenteNombre: as.nombreCompleto }
       );
       const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'asistentes', as.id),
-        cleanFirestoreObject({ ...updatedAs, ownerId: WORKSPACE_ID })
-      );
-      if (as.authUid) {
+      batch.set(doc(db, 'asistentes', as.id), sanitizeAsistenteForFirestore(updatedAs));
+      if (as.authUid && perfilesAcceso.some((p) => p.uid === as.authUid)) {
         batch.set(
           doc(db, 'perfiles_acceso', as.authUid),
           { activo: nextActivo, updatedAt: nowIso },
           { merge: true }
         );
       }
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.UPDATE, `asistentes/${as.id}`);
+      throw new Error(
+        formatFirestoreUserError(err, 'No se pudo actualizar el estado del colaborador.')
+      );
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleDeleteAsistente = async (id: string) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede eliminar colaboradores.');
+    }
     setIsSyncing(true);
     try {
-      await deleteDoc(doc(db, 'asistentes', id));
+      try {
+        await deleteDoc(doc(db, 'asistentes', id));
+      } catch (firstErr) {
+        if (isFirestorePermissionError(firstErr) && auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+          await deleteDoc(doc(db, 'asistentes', id));
+        } else {
+          throw firstErr;
+        }
+      }
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.DELETE, `asistentes/${id}`);
+      throw new Error(
+        formatFirestoreUserError(err, 'No se pudo eliminar el colaborador.', `asistentes/${id}`)
+      );
     } finally {
       setIsSyncing(false);
     }
@@ -1600,15 +1652,24 @@ export default function App() {
   );
 
   const handleSaveCita = async (cita: Cita) => {
-    if (!auth.currentUser || !perfilAcceso) return;
+    if (!auth.currentUser || !perfilAcceso) {
+      throw new Error('Su sesión no se encuentra activa. Vuelva a iniciar sesión.');
+    }
     setIsSyncing(true);
     try {
       const existing = citas.find((c) => c.id === cita.id);
       const assignedAs = asistentes.find((a) => a.id === cita.asistenteId);
+      // Nunca asignar el UID del administrador como asistenteAuthUid del colaborador
       const authUidToStore =
-        cita.asistenteAuthUid ||
-        assignedAs?.authUid ||
-        (userRole === 'asistente' ? auth.currentUser.uid : undefined);
+        userRole === 'asistente'
+          ? auth.currentUser.uid
+          : assignedAs?.authUid ||
+            (cita.asistenteAuthUid && cita.asistenteAuthUid !== auth.currentUser.uid
+              ? cita.asistenteAuthUid
+              : undefined) ||
+            (existing?.asistenteAuthUid && existing.asistenteAuthUid !== auth.currentUser.uid
+              ? existing.asistenteAuthUid
+              : undefined);
 
       const normalizedPhone = normalizePhoneNumber(cita.clienteCelular);
       const newHash = normalizedPhone.length >= 7 ? await hashPhoneSHA256(normalizedPhone) : '';
@@ -1633,6 +1694,7 @@ export default function App() {
         ...cita,
         asistenteAuthUid: authUidToStore,
         modalidadOrigen:
+          existing?.modalidadOrigen ||
           cita.modalidadOrigen ||
           (assignedAs ? getEffectiveModalidad(assignedAs) : userModalidad),
         ultimaActividad: nowIso,
@@ -1640,31 +1702,44 @@ export default function App() {
       };
 
       const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'citas', payload.id),
-        cleanFirestoreObject({ ...payload, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'citas', payload.id), sanitizeCitaForFirestore(payload, payload.id));
 
+      // Solo escribir en telefonos_registrados si el hash aún no existe (o si Admin actualiza),
+      // evitando colisiones de permisos cuando un asistente registra un segundo inmueble del mismo propietario.
       if (newHash && (!existing || oldNormalized !== normalizedPhone)) {
-        batch.set(
-          doc(db, 'telefonos_registrados', newHash),
-          cleanFirestoreObject({
-            hash: newHash,
-            ownerId: WORKSPACE_ID,
-            asistenteOrigenUid: authUidToStore || auth.currentUser.uid,
-            asistenteOrigenId: payload.asistenteId,
-            createdAt: nowIso,
-          }),
-          { merge: true }
-        );
+        let shouldWritePhoneIndex = true;
+        try {
+          const phoneSnap = await getDoc(doc(db, 'telefonos_registrados', newHash));
+          if (phoneSnap.exists()) {
+            const phoneData = phoneSnap.data();
+            shouldWritePhoneIndex =
+              userRole === 'admin' || phoneData?.asistenteOrigenUid === auth.currentUser.uid;
+          }
+        } catch {
+          shouldWritePhoneIndex = userRole === 'admin';
+        }
+        if (shouldWritePhoneIndex) {
+          batch.set(
+            doc(db, 'telefonos_registrados', newHash),
+            cleanFirestoreObject({
+              hash: newHash,
+              ownerId: WORKSPACE_ID,
+              asistenteOrigenUid: authUidToStore || auth.currentUser.uid,
+              asistenteOrigenId: payload.asistenteId,
+              createdAt: nowIso,
+            }),
+            { merge: true }
+          );
+        }
       }
 
+      let oldHashToClean = '';
       if (oldHash && userRole === 'admin') {
         const otherUsesOldPhone = activeCitas.some(
           (c) => c.id !== payload.id && normalizePhoneNumber(c.clienteCelular) === oldNormalized
         );
         if (!otherUsesOldPhone) {
-          batch.delete(doc(db, 'telefonos_registrados', oldHash));
+          oldHashToClean = oldHash;
         }
       }
 
@@ -1682,39 +1757,58 @@ export default function App() {
             (b) => b.id === bonoId || b.operacionUniqueId === payload.id
           );
           if (!existingBono) {
-            const as = asistentes.find((a) => a.id === payload.asistenteId);
-            const built = buildOrPreserveProspectionBonus({
-              cita: { ...payload, asistenteAuthUid: authUidToStore, fechaCierre: cierreDate },
-              asistente: as,
-              existingBono: undefined,
-              config,
-              actorName,
-            });
-            if (built.created && built.bono) {
-              batch.set(
-                doc(db, 'bonos_prospeccion', built.bono.id),
-                cleanFirestoreObject({ ...built.bono, ownerId: WORKSPACE_ID })
-              );
+            let existsInCloud = false;
+            try {
+              const bonoSnap = await getDoc(doc(db, 'bonos_prospeccion', bonoId));
+              existsInCloud = bonoSnap.exists();
+            } catch {
+              existsInCloud = false;
+            }
+            if (!existsInCloud) {
+              const as = asistentes.find((a) => a.id === payload.asistenteId);
+              const built = buildOrPreserveProspectionBonus({
+                cita: { ...payload, asistenteAuthUid: authUidToStore, fechaCierre: cierreDate },
+                asistente: as,
+                existingBono: undefined,
+                config,
+                actorName,
+              });
+              if (built.created && built.bono) {
+                batch.set(
+                  doc(db, 'bonos_prospeccion', built.bono.id),
+                  sanitizeBonoProspeccionForFirestore(built.bono)
+                );
+              }
             }
           }
         }
       }
 
       await batch.commit();
+
+      if (oldHashToClean) {
+        try {
+          await deleteDoc(doc(db, 'telefonos_registrados', oldHashToClean));
+        } catch {
+          // índice opcional, no bloquea el guardado
+        }
+      }
       setCloudOnline(true);
     } catch (err) {
       if (isFirestoreNetworkError(err)) {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.WRITE, `citas/${cita.id}`);
-      throw err;
+      throw new Error(formatFirestoreUserError(err, 'No se pudo guardar el registro.'));
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleSoftDeleteCita = async (cita: Cita, motivo?: string) => {
-    if (!auth.currentUser || !perfilAcceso) return;
+    if (!auth.currentUser || !perfilAcceso) {
+      throw new Error('Su sesión no se encuentra activa.');
+    }
     setIsSyncing(true);
     try {
       const nowIso = new Date().toISOString();
@@ -1739,12 +1833,32 @@ export default function App() {
         historialCambios: [...(cita.historialCambios || []), historyEntry].slice(-150),
       };
 
-      const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'citas', cita.id),
-        cleanFirestoreObject({ ...updatedCita, ownerId: WORKSPACE_ID })
-      );
+      const sanitizedCita = sanitizeCitaForFirestore(updatedCita, cita.id);
+      try {
+        await setDoc(doc(db, 'citas', cita.id), sanitizedCita);
+      } catch (firstErr) {
+        if (isFirestorePermissionError(firstErr) && auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+          await setDoc(doc(db, 'citas', cita.id), sanitizedCita);
+        } else {
+          throw firstErr;
+        }
+      }
 
+      if (userRole === 'admin') {
+        const audit = buildAuditRecord(
+          'PAPELERA_GESTION',
+          `Registro de ${cita.clienteNombre || cita.clienteCelular} (${cita.distritoPropiedad || 'Sin distrito'}) enviado a papelera. Motivo: ${cleanMotivo}.`,
+          { asistenteNombre: cita.asistenteNombre }
+        );
+        try {
+          await setDoc(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
+        } catch (auditErr) {
+          handleFirestoreError(auditErr, OperationType.CREATE, `audit_logs/${audit.id}`);
+        }
+      }
+
+      // Limpieza secundaria del índice de teléfono fuera de la operación principal
       if (userRole === 'admin') {
         const norm = normalizePhoneNumber(cita.clienteCelular);
         if (norm.length >= 7) {
@@ -1754,36 +1868,38 @@ export default function App() {
           if (!otherActiveUsesPhone) {
             const hash = await hashPhoneSHA256(norm);
             if (hash) {
-              batch.delete(doc(db, 'telefonos_registrados', hash));
+              try {
+                await deleteDoc(doc(db, 'telefonos_registrados', hash));
+              } catch {
+                // índice opcional, no bloquea el envío a papelera
+              }
             }
           }
         }
-        const audit = buildAuditRecord(
-          'PAPELERA_GESTION',
-          `Registro de ${cita.clienteNombre || cita.clienteCelular} (${cita.distritoPropiedad || 'Sin distrito'}) enviado a papelera. Motivo: ${cleanMotivo}.`,
-          { asistenteNombre: cita.asistenteNombre }
-        );
-        batch.set(
-          doc(db, 'audit_logs', audit.id),
-          cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-        );
       }
 
-      await batch.commit();
       setCloudOnline(true);
     } catch (err) {
       if (isFirestoreNetworkError(err)) {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.UPDATE, `citas/${cita.id}`);
-      throw err;
+      throw new Error(
+        formatFirestoreUserError(
+          err,
+          'No se pudo mover el registro a la papelera.',
+          `citas/papelera:${cita.id}`
+        )
+      );
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleRestoreCita = async (cita: Cita) => {
-    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) return;
+    if (userRole !== 'admin' || !auth.currentUser || !perfilAcceso) {
+      throw new Error('Solo el administrador puede restaurar registros desde la papelera.');
+    }
     setIsSyncing(true);
     try {
       const nowIso = new Date().toISOString();
@@ -1806,27 +1922,15 @@ export default function App() {
         historialCambios: [...(cita.historialCambios || []), historyEntry].slice(-150),
       };
 
-      const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'citas', cita.id),
-        cleanFirestoreObject({ ...restoredCita, ownerId: WORKSPACE_ID })
-      );
-
-      const norm = normalizePhoneNumber(cita.clienteCelular);
-      if (norm.length >= 7) {
-        const hash = await hashPhoneSHA256(norm);
-        if (hash) {
-          batch.set(
-            doc(db, 'telefonos_registrados', hash),
-            cleanFirestoreObject({
-              hash,
-              ownerId: WORKSPACE_ID,
-              asistenteOrigenUid: cita.asistenteAuthUid || auth.currentUser.uid,
-              asistenteOrigenId: cita.asistenteId,
-              createdAt: nowIso,
-            }),
-            { merge: true }
-          );
+      const sanitizedCita = sanitizeCitaForFirestore(restoredCita, cita.id);
+      try {
+        await setDoc(doc(db, 'citas', cita.id), sanitizedCita);
+      } catch (firstErr) {
+        if (isFirestorePermissionError(firstErr) && auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+          await setDoc(doc(db, 'citas', cita.id), sanitizedCita);
+        } else {
+          throw firstErr;
         }
       }
 
@@ -1835,41 +1939,62 @@ export default function App() {
         `Registro de ${cita.clienteNombre || cita.clienteCelular} (${cita.distritoPropiedad || 'Sin distrito'}) restaurado desde la papelera.`,
         { asistenteNombre: cita.asistenteNombre }
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      try {
+        await setDoc(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
+      } catch (auditErr) {
+        handleFirestoreError(auditErr, OperationType.CREATE, `audit_logs/${audit.id}`);
+      }
 
-      await batch.commit();
+      const norm = normalizePhoneNumber(cita.clienteCelular);
+      if (norm.length >= 7) {
+        const hash = await hashPhoneSHA256(norm);
+        if (hash) {
+          try {
+            await setDoc(
+              doc(db, 'telefonos_registrados', hash),
+              cleanFirestoreObject({
+                hash,
+                ownerId: WORKSPACE_ID,
+                asistenteOrigenUid: cita.asistenteAuthUid || auth.currentUser.uid,
+                asistenteOrigenId: cita.asistenteId,
+                createdAt: nowIso,
+              }),
+              { merge: true }
+            );
+          } catch {
+            // índice opcional, no bloquea la restauración
+          }
+        }
+      }
+
       setCloudOnline(true);
     } catch (err) {
       if (isFirestoreNetworkError(err)) {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.UPDATE, `citas/${cita.id}`);
-      throw err;
+      throw new Error(
+        formatFirestoreUserError(err, 'No se pudo restaurar el registro.', `citas/restaurar:${cita.id}`)
+      );
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleHardDeleteCita = async (cita: Cita) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede eliminar registros definitivamente.');
+    }
     setIsSyncing(true);
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'citas', cita.id));
-
-      const norm = normalizePhoneNumber(cita.clienteCelular);
-      if (norm.length >= 7) {
-        const otherActiveUsesPhone = activeCitas.some(
-          (c) => c.id !== cita.id && normalizePhoneNumber(c.clienteCelular) === norm
-        );
-        if (!otherActiveUsesPhone) {
-          const hash = await hashPhoneSHA256(norm);
-          if (hash) {
-            batch.delete(doc(db, 'telefonos_registrados', hash));
-          }
+      try {
+        await deleteDoc(doc(db, 'citas', cita.id));
+      } catch (firstErr) {
+        if (isFirestorePermissionError(firstErr) && auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+          await deleteDoc(doc(db, 'citas', cita.id));
+        } else {
+          throw firstErr;
         }
       }
 
@@ -1878,19 +2003,39 @@ export default function App() {
         `Eliminación definitiva desde papelera del registro de ${cita.clienteNombre || cita.clienteCelular} (${cita.distritoPropiedad || 'Sin distrito'}).`,
         { asistenteNombre: cita.asistenteNombre }
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      try {
+        await setDoc(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
+      } catch (auditErr) {
+        handleFirestoreError(auditErr, OperationType.CREATE, `audit_logs/${audit.id}`);
+      }
 
-      await batch.commit();
+      // Limpieza secundaria del índice de teléfono fuera de la operación principal
+      const norm = normalizePhoneNumber(cita.clienteCelular);
+      if (norm.length >= 7) {
+        const otherActiveUsesPhone = activeCitas.some(
+          (c) => c.id !== cita.id && normalizePhoneNumber(c.clienteCelular) === norm
+        );
+        if (!otherActiveUsesPhone) {
+          const hash = await hashPhoneSHA256(norm);
+          if (hash) {
+            try {
+              await deleteDoc(doc(db, 'telefonos_registrados', hash));
+            } catch {
+              // índice opcional, no bloquea la eliminación definitiva
+            }
+          }
+        }
+      }
+
       setCloudOnline(true);
     } catch (err) {
       if (isFirestoreNetworkError(err)) {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.DELETE, `citas/${cita.id}`);
-      throw err;
+      throw new Error(
+        formatFirestoreUserError(err, 'No se pudo eliminar el registro.', `citas/eliminar:${cita.id}`)
+      );
     } finally {
       setIsSyncing(false);
     }
@@ -1913,7 +2058,9 @@ export default function App() {
   // --- OPERACIONES INMOBILIARIAS Y COMISIONES COMERCIALES ---
 
   const handleSaveOperacion = async (op: OperacionComercial, auditDetail: string) => {
-    if (!auth.currentUser || !perfilAcceso) return;
+    if (!auth.currentUser || !perfilAcceso) {
+      throw new Error('Su sesión no se encuentra activa.');
+    }
     setIsSyncing(true);
     try {
       const nowIso = new Date().toISOString();
@@ -1928,7 +2075,7 @@ export default function App() {
       });
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'operaciones_comerciales', payload.id), cleanFirestoreObject(payload));
+      batch.set(doc(db, 'operaciones_comerciales', payload.id), sanitizeOperacionForFirestore(payload));
       if (payload.citaId) {
         const linkedCita = citas.find((c) => c.id === payload.citaId);
         const shouldLinkCita =
@@ -1938,15 +2085,11 @@ export default function App() {
         if (shouldLinkCita) {
           batch.set(
             doc(db, 'citas', payload.citaId),
-            { operacionComercialId: payload.id },
-            { merge: true }
+            sanitizeCitaForFirestore({ ...linkedCita, operacionComercialId: payload.id }, linkedCita.id)
           );
         }
       }
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
@@ -1954,7 +2097,7 @@ export default function App() {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.WRITE, `operaciones_comerciales/${op.id}`);
-      throw err;
+      throw new Error(formatFirestoreUserError(err, 'No se pudo guardar la operación comercial.'));
     } finally {
       setIsSyncing(false);
     }
@@ -1969,43 +2112,66 @@ export default function App() {
     }
     setIsSyncing(true);
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'operaciones_comerciales', op.id));
+      const commitDeleteBatch = async () => {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'operaciones_comerciales', op.id));
 
-      // Eliminar snapshot económico vinculado (si existe)
-      const econIdsToDelete = new Set<string>([op.id]);
-      datosEconomicos.forEach((d) => {
-        if (d.operacionId === op.id || d.id === op.id) econIdsToDelete.add(d.id);
-      });
-      econIdsToDelete.forEach((id) => {
-        batch.delete(doc(db, 'datos_economicos_operacion', id));
-      });
+        // Eliminar snapshot económico vinculado (si existe)
+        const econIdsToDelete = new Set<string>([op.id]);
+        datosEconomicos.forEach((d) => {
+          if (d.operacionId === op.id || d.id === op.id) econIdsToDelete.add(d.id);
+        });
+        econIdsToDelete.forEach((id) => {
+          batch.delete(doc(db, 'datos_economicos_operacion', id));
+        });
 
-      // Eliminar liquidación comercial vinculada (si existe)
-      const liqComIdsToDelete = new Set<string>([op.id]);
-      liquidacionesComerciales.forEach((l) => {
-        if (l.operacionId === op.id || l.id === op.id) liqComIdsToDelete.add(l.id);
-      });
-      liqComIdsToDelete.forEach((id) => {
-        batch.delete(doc(db, 'liquidaciones_comerciales', id));
-      });
+        // Eliminar liquidación comercial vinculada (si existe)
+        const liqComIdsToDelete = new Set<string>([op.id]);
+        liquidacionesComerciales.forEach((l) => {
+          if (l.operacionId === op.id || l.id === op.id) liqComIdsToDelete.add(l.id);
+        });
+        liqComIdsToDelete.forEach((id) => {
+          batch.delete(doc(db, 'liquidaciones_comerciales', id));
+        });
 
-      // Gestionar cita de origen (eliminar con índice de teléfono o solo desvincular)
-      const linkedCita = op.citaId ? citas.find((c) => c.id === op.citaId) : undefined;
-      if (linkedCita) {
-        if (options?.deleteOriginCita) {
-          batch.delete(doc(db, 'citas', linkedCita.id));
-          const normPhone = normalizePhoneNumber(linkedCita.clienteCelular);
-          if (normPhone.length >= 7) {
-            const hash = await hashPhoneSHA256(normPhone);
-            if (hash) {
-              batch.delete(doc(db, 'telefonos_registrados', hash));
-            }
+        if (linkedCita) {
+          if (options?.deleteOriginCita) {
+            batch.delete(doc(db, 'citas', linkedCita.id));
+          } else {
+            const unlinkedCita: Cita = { ...linkedCita };
+            delete unlinkedCita.operacionComercialId;
+            batch.set(
+              doc(db, 'citas', linkedCita.id),
+              sanitizeCitaForFirestore(unlinkedCita, linkedCita.id)
+            );
           }
+        }
+
+        await batch.commit();
+      };
+
+      const linkedCita = op.citaId ? citas.find((c) => c.id === op.citaId) : undefined;
+      let phoneHashToClean = '';
+      if (linkedCita && options?.deleteOriginCita) {
+        const normPhone = normalizePhoneNumber(linkedCita.clienteCelular);
+        if (normPhone.length >= 7) {
+          const otherActiveUsesPhone = activeCitas.some(
+            (c) => c.id !== linkedCita.id && normalizePhoneNumber(c.clienteCelular) === normPhone
+          );
+          if (!otherActiveUsesPhone) {
+            phoneHashToClean = await hashPhoneSHA256(normPhone);
+          }
+        }
+      }
+
+      try {
+        await commitDeleteBatch();
+      } catch (firstErr) {
+        if (isFirestorePermissionError(firstErr) && auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+          await commitDeleteBatch();
         } else {
-          batch.update(doc(db, 'citas', linkedCita.id), {
-            operacionComercialId: deleteField(),
-          });
+          throw firstErr;
         }
       }
 
@@ -2016,19 +2182,33 @@ export default function App() {
         }.`,
         { asistenteNombre: op.asistenteOrigenNombre }
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      try {
+        await setDoc(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
+      } catch (auditErr) {
+        handleFirestoreError(auditErr, OperationType.CREATE, `audit_logs/${audit.id}`);
+      }
 
-      await batch.commit();
+      if (phoneHashToClean) {
+        try {
+          await deleteDoc(doc(db, 'telefonos_registrados', phoneHashToClean));
+        } catch {
+          // índice opcional, no bloquea la eliminación
+        }
+      }
+
       setCloudOnline(true);
     } catch (err) {
       if (isFirestoreNetworkError(err)) {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.DELETE, `operaciones_comerciales/${op.id}`);
-      throw err;
+      throw new Error(
+        formatFirestoreUserError(
+          err,
+          'No se pudo eliminar la operación comercial.',
+          `operaciones_comerciales/${op.id}`
+        )
+      );
     } finally {
       setIsSyncing(false);
     }
@@ -2069,13 +2249,13 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'datos_economicos_operacion', econPayload.id),
-        cleanFirestoreObject(econPayload)
+        sanitizeDatosEconomicosForFirestore(econPayload)
       );
-      batch.set(doc(db, 'operaciones_comerciales', opPayload.id), cleanFirestoreObject(opPayload));
       batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
+        doc(db, 'operaciones_comerciales', opPayload.id),
+        sanitizeOperacionForFirestore(opPayload)
       );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
@@ -2083,7 +2263,7 @@ export default function App() {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.WRITE, `datos_economicos_operacion/${econ.id}`);
-      throw err;
+      throw new Error(formatFirestoreUserError(err, 'No se pudo guardar el cálculo económico.'));
     } finally {
       setIsSyncing(false);
     }
@@ -2142,12 +2322,9 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'datos_economicos_operacion', updatedEcon.id),
-        cleanFirestoreObject({ ...updatedEcon, ownerId: WORKSPACE_ID })
+        sanitizeDatosEconomicosForFirestore(updatedEcon)
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
@@ -2155,7 +2332,7 @@ export default function App() {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.UPDATE, `datos_economicos_operacion/${econ.id}`);
-      throw err;
+      throw new Error(formatFirestoreUserError(err, 'No se pudo registrar el cobro efectivo.'));
     } finally {
       setIsSyncing(false);
     }
@@ -2200,7 +2377,10 @@ export default function App() {
       );
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'liquidaciones_comerciales', finalLiq.id), cleanFirestoreObject(finalLiq));
+      batch.set(
+        doc(db, 'liquidaciones_comerciales', finalLiq.id),
+        sanitizeLiquidacionComercialForFirestore(finalLiq)
+      );
 
       if (userRole === 'admin') {
         batch.set(
@@ -2213,10 +2393,7 @@ export default function App() {
         );
       }
 
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
@@ -2224,7 +2401,7 @@ export default function App() {
         setCloudOnline(false);
       }
       handleFirestoreError(err, OperationType.WRITE, `liquidaciones_comerciales/${liq.id}`);
-      throw err;
+      throw new Error(formatFirestoreUserError(err, 'No se pudo guardar el RxH.'));
     } finally {
       setIsSyncing(false);
     }
@@ -2425,21 +2602,18 @@ export default function App() {
     try {
       setIsSyncing(true);
       const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'liquidaciones', liq.id),
-        cleanFirestoreObject({ ...liq, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'liquidaciones', liq.id), sanitizeLiquidacionForFirestore(liq));
       if (newAuditRecord) {
-        batch.set(
-          doc(db, 'audit_logs', newAuditRecord.id),
-          cleanFirestoreObject({ ...newAuditRecord, ownerId: WORKSPACE_ID })
-        );
+        batch.set(doc(db, 'audit_logs', newAuditRecord.id), sanitizeAuditLogForFirestore(newAuditRecord));
       }
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.WRITE, `liquidaciones/${liq.id}`);
+      throw new Error(formatFirestoreUserError(err, 'No se pudo actualizar la liquidación.'));
     } finally {
       setIsSyncing(false);
     }
@@ -2455,7 +2629,9 @@ export default function App() {
     reciboAdelantoEntregado?: boolean,
     payrollSnapshot?: Partial<LiquidacionMensual>
   ) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede liquidar bonos en planilla.');
+    }
     const valAdelanto = montoAdelanto || 0;
     const valReciboAdelanto = !!reciboAdelantoEntregado;
 
@@ -2511,34 +2687,32 @@ export default function App() {
         if (matchingCita) {
           batch.set(
             doc(db, 'citas', id),
-            cleanFirestoreObject({
-              ...matchingCita,
-              estadoCierre: EstadoCierre.LIQUIDADO,
-              ownerId: WORKSPACE_ID,
-            })
+            sanitizeCitaForFirestore({ ...matchingCita, estadoCierre: EstadoCierre.LIQUIDADO }, id)
           );
         }
       });
-      batch.set(
-        doc(db, 'liquidaciones', liqId),
-        cleanFirestoreObject({ ...logRecord, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'liquidaciones', liqId), sanitizeLiquidacionForFirestore(logRecord));
       batch.set(
         doc(db, 'audit_logs', newAuditRecord.id),
-        cleanFirestoreObject({ ...newAuditRecord, ownerId: WORKSPACE_ID })
+        sanitizeAuditLogForFirestore(newAuditRecord)
       );
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.WRITE, 'citas/batch-liquidate');
+      throw new Error(formatFirestoreUserError(err, 'No se pudo completar la liquidación.'));
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleDeleteLiquidacion = async (liqId: string) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede eliminar liquidaciones.');
+    }
     const liqToDelete = liquidaciones.find((l) => l.id === liqId);
     if (!liqToDelete) return;
 
@@ -2554,32 +2728,51 @@ export default function App() {
 
     try {
       setIsSyncing(true);
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'liquidaciones', liqId));
+      const commitLiqDelete = async () => {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'liquidaciones', liqId));
 
-      (liqToDelete.citasLiquidadasIds || []).forEach((id) => {
-        const matchingCita = citas.find((c) => c.id === id);
-        if (matchingCita) {
-          batch.set(
-            doc(db, 'citas', id),
-            cleanFirestoreObject({
-              ...matchingCita,
-              estadoCierre: EstadoCierre.CERRADO,
-              ownerId: WORKSPACE_ID,
-            })
-          );
+        (liqToDelete.citasLiquidadasIds || []).forEach((id) => {
+          const matchingCita = citas.find((c) => c.id === id);
+          if (matchingCita) {
+            batch.set(
+              doc(db, 'citas', id),
+              sanitizeCitaForFirestore({ ...matchingCita, estadoCierre: EstadoCierre.CERRADO }, id)
+            );
+          }
+        });
+
+        await batch.commit();
+      };
+
+      try {
+        await commitLiqDelete();
+      } catch (firstErr) {
+        if (isFirestorePermissionError(firstErr) && auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+          await commitLiqDelete();
+        } else {
+          throw firstErr;
         }
-      });
+      }
 
-      batch.set(
-        doc(db, 'audit_logs', newAuditRecord.id),
-        cleanFirestoreObject({ ...newAuditRecord, ownerId: WORKSPACE_ID })
-      );
-      await batch.commit();
+      try {
+        await setDoc(
+          doc(db, 'audit_logs', newAuditRecord.id),
+          sanitizeAuditLogForFirestore(newAuditRecord)
+        );
+      } catch (auditErr) {
+        handleFirestoreError(auditErr, OperationType.CREATE, `audit_logs/${newAuditRecord.id}`);
+      }
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.DELETE, `liquidaciones/${liqId}`);
+      throw new Error(
+        formatFirestoreUserError(err, 'No se pudo eliminar la liquidación.', `liquidaciones/${liqId}`)
+      );
     } finally {
       setIsSyncing(false);
     }
@@ -2588,7 +2781,9 @@ export default function App() {
   // --- CONFIGURACIÓN Y MIGRACIÓN EN DOS FASES ---
 
   const handleSaveConfig = async (newConfig: ConfigGeneral) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede modificar la configuración.');
+    }
     const normalized = normalizeConfig(newConfig);
     const audit = buildAuditRecord(
       'CONFIG_CAMBIO',
@@ -2600,28 +2795,30 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'config_general', WORKSPACE_ID),
-        cleanFirestoreObject({ ...normalized, ownerId: WORKSPACE_ID })
+        sanitizeConfigGeneralForFirestore(normalized)
       );
       batch.set(
         doc(db, 'config_operativa', WORKSPACE_ID),
         cleanFirestoreObject(buildConfigOperativa(normalized))
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.WRITE, `config_general/${WORKSPACE_ID}`);
+      throw new Error(formatFirestoreUserError(err, 'No se pudo guardar la configuración.'));
     } finally {
       setIsSyncing(false);
     }
   };
 
   const handleTogglePerfilAccesoActivo = async (perfil: PerfilAcceso, nextActivo: boolean) => {
-    if (userRole !== 'admin' || !auth.currentUser) return;
+    if (userRole !== 'admin' || !auth.currentUser) {
+      throw new Error('Solo el administrador puede gestionar accesos.');
+    }
     if (perfil.uid === auth.currentUser.uid && !nextActivo) return;
     setIsSyncing(true);
     try {
@@ -2638,21 +2835,23 @@ export default function App() {
         { merge: true }
       );
       if (perfil.asistenteId) {
-        batch.set(
-          doc(db, 'asistentes', perfil.asistenteId),
-          { activo: nextActivo },
-          { merge: true }
-        );
+        const linkedAs = asistentes.find((a) => a.id === perfil.asistenteId);
+        if (linkedAs) {
+          batch.set(
+            doc(db, 'asistentes', linkedAs.id),
+            sanitizeAsistenteForFirestore({ ...linkedAs, activo: nextActivo })
+          );
+        }
       }
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
     } catch (err) {
-      setCloudOnline(false);
+      if (isFirestoreNetworkError(err)) {
+        setCloudOnline(false);
+      }
       handleFirestoreError(err, OperationType.UPDATE, `perfiles_acceso/${perfil.uid}`);
+      throw new Error(formatFirestoreUserError(err, 'No se pudo actualizar el acceso del usuario.'));
     } finally {
       setIsSyncing(false);
     }
@@ -2693,7 +2892,7 @@ export default function App() {
           createdCount++;
           batch.set(
             doc(db, 'bonos_prospeccion', built.bono.id),
-            cleanFirestoreObject({ ...built.bono, ownerId: WORKSPACE_ID })
+            sanitizeBonoProspeccionForFirestore(built.bono)
           );
         }
       });
@@ -2732,24 +2931,21 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'bonos_prospeccion', result.bono.id),
-        cleanFirestoreObject({ ...result.bono, ownerId: WORKSPACE_ID })
+        sanitizeBonoProspeccionForFirestore(result.bono)
       );
       const audit = buildAuditRecord(
         'HONORARIOS_PROSPECCION',
         `Honorarios de ${bono.clienteNombre || bono.operacionUniqueId} actualizados a ${nuevoEstado}. Estado bono: ${result.bono.estadoBono}.`,
         { asistenteNombre: bono.asistenteNombre }
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
       return { ok: true };
     } catch (err: any) {
       if (isFirestoreNetworkError(err)) setCloudOnline(false);
       handleFirestoreError(err, OperationType.UPDATE, `bonos_prospeccion/${bono.id}`);
-      return { ok: false, error: err?.message || 'Error al actualizar estado de honorarios.' };
+      return { ok: false, error: formatFirestoreUserError(err, 'Error al actualizar estado de honorarios.') };
     } finally {
       setIsSyncing(false);
     }
@@ -2773,23 +2969,20 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'bonos_prospeccion', result.bono.id),
-        cleanFirestoreObject({ ...result.bono, ownerId: WORKSPACE_ID })
+        sanitizeBonoProspeccionForFirestore(result.bono)
       );
       const audit = buildAuditRecord(
         'BONO_PROSPECCION',
         `Bono ${bono.id} (US$ ${bono.montoUsd}) incluido en liquidación ${liquidacionMes}.`,
         { asistenteNombre: bono.asistenteNombre, mes: liquidacionMes }
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
       return { ok: true };
     } catch (err: any) {
       if (isFirestoreNetworkError(err)) setCloudOnline(false);
-      return { ok: false, error: err?.message || 'Error al incluir bono en liquidación.' };
+      return { ok: false, error: formatFirestoreUserError(err, 'Error al incluir bono en liquidación.') };
     } finally {
       setIsSyncing(false);
     }
@@ -2847,38 +3040,41 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'bonos_prospeccion', res.bono.id),
-        cleanFirestoreObject({ ...res.bono, ownerId: WORKSPACE_ID })
+        sanitizeBonoProspeccionForFirestore(res.bono)
       );
       batch.set(
         doc(db, 'tipos_cambio_historial', tcRecord.id),
-        cleanFirestoreObject(tcRecord)
+        sanitizeTipoCambioForFirestore(tcRecord)
       );
       if (params.bono.citaId) {
-        batch.set(
-          doc(db, 'citas', params.bono.citaId),
-          cleanFirestoreObject({
-            estadoCierre: EstadoCierre.LIQUIDADO,
-            montoBono: res.bono.montoSolesDefinitivo,
-          }),
-          { merge: true }
-        );
+        const linkedCita = citas.find((c) => c.id === params.bono.citaId);
+        if (linkedCita) {
+          batch.set(
+            doc(db, 'citas', linkedCita.id),
+            sanitizeCitaForFirestore(
+              {
+                ...linkedCita,
+                estadoCierre: EstadoCierre.LIQUIDADO,
+                montoBono: res.bono.montoSolesDefinitivo ?? linkedCita.montoBono,
+              },
+              linkedCita.id
+            )
+          );
+        }
       }
       const audit = buildAuditRecord(
         'BONO_PROSPECCION',
         `Pago definitivo de bono ${res.bono.tipoOperacion} (US$ ${res.bono.montoUsd.toFixed(2)} × TC ${res.bono.tipoCambioAplicado} = S/ ${res.bono.montoSolesDefinitivo?.toFixed(2)}) para ${res.bono.asistenteNombre}. Fuente: ${res.bono.tipoCambioFuente} (${res.bono.tipoCambioMetodo}).`,
         { asistenteNombre: res.bono.asistenteNombre, monto: res.bono.montoSolesDefinitivo }
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
       return { ok: true, bono: res.bono };
     } catch (err: any) {
       if (isFirestoreNetworkError(err)) setCloudOnline(false);
       handleFirestoreError(err, OperationType.WRITE, `bonos_prospeccion/${params.bono.id}`);
-      return { ok: false, error: err?.message || 'Error al registrar pago de bono.' };
+      return { ok: false, error: formatFirestoreUserError(err, 'Error al registrar pago de bono.') };
     } finally {
       setIsSyncing(false);
     }
@@ -2901,23 +3097,20 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'bonos_prospeccion', res.bono.id),
-        cleanFirestoreObject({ ...res.bono, ownerId: WORKSPACE_ID })
+        sanitizeBonoProspeccionForFirestore(res.bono)
       );
       const audit = buildAuditRecord(
         'BONO_PROSPECCION',
         `Bono ${bono.id} (US$ ${bono.montoUsd}) anulado antes de pago. Motivo: ${motivo}.`,
         { asistenteNombre: bono.asistenteNombre }
       );
-      batch.set(
-        doc(db, 'audit_logs', audit.id),
-        cleanFirestoreObject({ ...audit, ownerId: WORKSPACE_ID })
-      );
+      batch.set(doc(db, 'audit_logs', audit.id), sanitizeAuditLogForFirestore(audit));
       await batch.commit();
       setCloudOnline(true);
       return { ok: true };
     } catch (err: any) {
       if (isFirestoreNetworkError(err)) setCloudOnline(false);
-      return { ok: false, error: err?.message || 'Error al anular bono.' };
+      return { ok: false, error: formatFirestoreUserError(err, 'Error al anular bono.') };
     } finally {
       setIsSyncing(false);
     }

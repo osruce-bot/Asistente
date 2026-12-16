@@ -48,6 +48,7 @@ import {
 } from '../utils/commercial';
 import { formatCurrency } from '../utils/currency';
 import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
+import { getSafeHttpUrl } from '../utils/string';
 import {
   exportCommercialSettlementToPDF,
   exportCommercialSettlementToTXT,
@@ -860,9 +861,9 @@ export default function LiquidacionComisiones({
                   {/* Barra de acciones */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1E2D4A]">
                     <div className="flex flex-wrap items-center gap-2">
-                      {econ.cobroSustentoUrl && (
+                      {getSafeHttpUrl(econ.cobroSustentoUrl) && (
                         <a
-                          href={econ.cobroSustentoUrl}
+                          href={getSafeHttpUrl(econ.cobroSustentoUrl)!}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="px-2.5 py-1.5 bg-[#0B1120] border border-[#2A3B5C] text-sky-300 rounded-lg text-xs font-bold inline-flex items-center gap-1"
@@ -871,9 +872,9 @@ export default function LiquidacionComisiones({
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
-                      {liq?.rxhArchivoUrl && (
+                      {getSafeHttpUrl(liq?.rxhArchivoUrl) && (
                         <a
-                          href={liq.rxhArchivoUrl}
+                          href={getSafeHttpUrl(liq?.rxhArchivoUrl)!}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="px-2.5 py-1.5 bg-[#0B1120] border border-[#2A3B5C] text-emerald-300 rounded-lg text-xs font-bold inline-flex items-center gap-1"

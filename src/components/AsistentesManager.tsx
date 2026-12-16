@@ -457,15 +457,18 @@ export default function AsistentesManager({
       historialModalidad: updatedHistorial,
     };
 
-    await onSaveAsistente(compiledAsistente);
-    setSuccessMsg(
-      editingId
-        ? 'Datos del colaborador actualizados correctamente.'
-        : 'Nuevo colaborador registrado con éxito.'
-    );
-    resetForm();
-
-    setTimeout(() => setSuccessMsg(''), 4000);
+    try {
+      await onSaveAsistente(compiledAsistente);
+      setSuccessMsg(
+        editingId
+          ? 'Datos del colaborador actualizados correctamente.'
+          : 'Nuevo colaborador registrado con éxito.'
+      );
+      resetForm();
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo guardar el colaborador.');
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -476,25 +479,34 @@ export default function AsistentesManager({
       setDeleteConfirmId(null);
       return;
     }
-    await onDeleteAsistente(id);
-    setDeleteConfirmId(null);
-    setSuccessMsg('Colaborador eliminado correctamente.');
-    setTimeout(() => setSuccessMsg(''), 3000);
+    try {
+      await onDeleteAsistente(id);
+      setDeleteConfirmId(null);
+      setSuccessMsg('Colaborador eliminado correctamente.');
+      setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo eliminar el colaborador.');
+      setDeleteConfirmId(null);
+    }
   };
 
   const handleToggleActivo = async (as: Asistente) => {
     const nextActivo = !as.activo;
-    if (onToggleAsistenteActivo) {
-      await onToggleAsistenteActivo(as, nextActivo);
-    } else {
-      await onSaveAsistente({ ...as, activo: nextActivo });
+    try {
+      if (onToggleAsistenteActivo) {
+        await onToggleAsistenteActivo(as, nextActivo);
+      } else {
+        await onSaveAsistente({ ...as, activo: nextActivo });
+      }
+      setSuccessMsg(
+        nextActivo
+          ? `${as.nombreCompleto} fue reactivado correctamente.`
+          : `${as.nombreCompleto} fue desactivado. Su acceso queda bloqueado y sus derechos económicos históricos permanecen íntegros.`
+      );
+      setTimeout(() => setSuccessMsg(''), 5000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo actualizar el estado del colaborador.');
     }
-    setSuccessMsg(
-      nextActivo
-        ? `${as.nombreCompleto} fue reactivado correctamente.`
-        : `${as.nombreCompleto} fue desactivado. Su acceso queda bloqueado y sus derechos económicos históricos permanecen íntegros.`
-    );
-    setTimeout(() => setSuccessMsg(''), 5000);
   };
 
   const vaultByAsistenteId = new Map<string, BovedaAcceso>(

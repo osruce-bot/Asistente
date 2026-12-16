@@ -29,3 +29,29 @@ export function maskSensitiveNumber(value?: string | null, visibleSuffix = 4): s
   const suffix = clean.slice(-visibleSuffix);
   return `•••• •••• ${suffix}`;
 }
+
+/**
+ * Valida y normaliza un enlace externo permitiendo únicamente esquemas http: y https:.
+ * Bloquea javascript:, data:, vbscript: y cualquier esquema potencialmente peligroso.
+ */
+export function getSafeHttpUrl(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  // Si trae un esquema explícito distinto de http:// o https://, rechazar de inmediato
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+  if (trimmed.startsWith('//')) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.includes('.')) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+

@@ -34,7 +34,7 @@ import { capitalizeWords } from '../utils/string';
 interface CalendarViewProps {
   citas: Cita[];
   asistentes: Asistente[];
-  onSaveCita?: (cita: Cita) => void;
+  onSaveCita?: (cita: Cita) => void | Promise<void>;
   userRole?: 'admin' | 'asistente' | null;
   permisosAsistente?: PermisosAsistente;
 }
@@ -71,8 +71,12 @@ export default function CalendarView({
   const canRemoveFromCalendar = userRole === 'admin' || permisosAsistente.puedeQuitarDeCalendario;
 
   const todayStr = getLocalDateString();
+  const parseYmdLocalNoon = (ymd: string): Date => {
+    const [y, m, d] = ymd.split('-').map(Number);
+    return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0);
+  };
   const [scale, setScale] = useState<CalendarScale>('semana');
-  const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
+  const [currentDate, setCurrentDate] = useState<Date>(() => parseYmdLocalNoon(todayStr));
   const [selectedAsistenteId, setSelectedAsistenteId] = useState<string>('TODOS');
   const [filterType, setFilterType] = useState<'TODOS' | 'CITAS' | 'RELLAMADAS'>('TODOS');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -84,6 +88,7 @@ export default function CalendarView({
   const [draggedEvent, setDraggedEvent] = useState<CalendarEventItem | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('success');
 
   const openEventModal = (evt: CalendarEventItem) => {
     setSelectedEvent(evt);
@@ -122,7 +127,11 @@ export default function CalendarView({
     setDragOverDate(null);
   };
 
-  const applyReschedule = (evt: CalendarEventItem, targetDateStr: string, newTimeStr?: string) => {
+  const applyReschedule = async (
+    evt: CalendarEventItem,
+    targetDateStr: string,
+    newTimeStr?: string
+  ) => {
     if (!canReschedule || !onSaveCita) return;
     const citaToUpdate = citas.find((c) => c.id === evt.citaId);
     if (!citaToUpdate) return;
@@ -141,11 +150,18 @@ export default function CalendarView({
       updatedCita.fechaNuevaLlamada = targetDateStr;
     }
 
-    onSaveCita(updatedCita);
-    const formattedDate = formatToDDMMYYYY(targetDateStr);
-    const tipo = evt.eventType === 'cita' ? 'Cita' : 'Re-llamada';
-    setToastMessage(`${tipo} de ${evt.clienteNombre} reprogramada para el ${formattedDate}.`);
-    setTimeout(() => setToastMessage(null), 4000);
+    try {
+      await onSaveCita(updatedCita);
+      const formattedDate = formatToDDMMYYYY(targetDateStr);
+      const tipo = evt.eventType === 'cita' ? 'Cita' : 'Re-llamada';
+      setToastType('success');
+      setToastMessage(`${tipo} de ${evt.clienteNombre} reprogramada para el ${formattedDate}.`);
+      setTimeout(() => setToastMessage(null), 4000);
+    } catch (err: any) {
+      setToastType('error');
+      setToastMessage(err?.message || 'No se pudo reprogramar el compromiso en la nube.');
+      setTimeout(() => setToastMessage(null), 6000);
+    }
   };
 
   const handleDrop = (e: React.DragEvent, targetDateStr: string) => {
@@ -156,12 +172,12 @@ export default function CalendarView({
       return;
     }
     if (draggedEvent.dateStr !== targetDateStr) {
-      applyReschedule(draggedEvent, targetDateStr);
+      void applyReschedule(draggedEvent, targetDateStr);
     }
     setDraggedEvent(null);
   };
 
-  const handleRemoveFromCalendar = (evt: CalendarEventItem) => {
+  const handleRemoveFromCalendar = async (evt: CalendarEventItem) => {
     if (!canRemoveFromCalendar || !onSaveCita) return;
     const citaToUpdate = citas.find((c) => c.id === evt.citaId);
     if (!citaToUpdate) return;
@@ -176,12 +192,19 @@ export default function CalendarView({
       updatedCita.fechaNuevaLlamada = '';
     }
 
-    onSaveCita(updatedCita);
-    setToastMessage(
-      `Compromiso de ${evt.clienteNombre} quitado del calendario. El registro se conserva en Registros.`
-    );
-    setTimeout(() => setToastMessage(null), 5000);
-    setSelectedEvent(null);
+    try {
+      await onSaveCita(updatedCita);
+      setToastType('success');
+      setToastMessage(
+        `Compromiso de ${evt.clienteNombre} quitado del calendario. El registro se conserva en Registros.`
+      );
+      setTimeout(() => setToastMessage(null), 5000);
+      setSelectedEvent(null);
+    } catch (err: any) {
+      setToastType('error');
+      setToastMessage(err?.message || 'No se pudo quitar el compromiso del calendario.');
+      setTimeout(() => setToastMessage(null), 6000);
+    }
   };
 
   const currentYear = currentDate.getFullYear();
@@ -313,7 +336,7 @@ export default function CalendarView({
   };
 
   const handleToday = () => {
-    setCurrentDate(new Date());
+    setCurrentDate(parseYmdLocalNoon(getLocalDateString()));
   };
 
   const toYYYYMMDD = (d: Date) =>
@@ -596,8 +619,16 @@ export default function CalendarView({
       </div>
 
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#111A2E] text-white px-4 py-3 rounded-xl shadow-2xl border border-sky-500/40 flex items-center gap-3 max-w-md">
-          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+        <div
+          className={`fixed bottom-6 right-6 z-50 bg-[#111A2E] text-white px-4 py-3 rounded-xl shadow-2xl border flex items-center gap-3 max-w-md ${
+            toastType === 'error' ? 'border-rose-500/60' : 'border-sky-500/40'
+          }`}
+        >
+          {toastType === 'error' ? (
+            <CalendarX className="w-5 h-5 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+          )}
           <p className="text-xs font-bold leading-snug">{toastMessage}</p>
           <button
             type="button"

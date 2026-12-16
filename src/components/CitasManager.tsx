@@ -54,7 +54,7 @@ import {
 } from '../types';
 import { formatPEN } from '../utils/currency';
 import { formatToDDMMYYYY, getLocalDateString } from '../utils/date';
-import { capitalizeWords } from '../utils/string';
+import { capitalizeWords, getSafeHttpUrl } from '../utils/string';
 import {
   getEffectiveModalidad,
   getModalidadShortLabel,
@@ -796,7 +796,10 @@ export default function CitasManager({
       id: editingId || Math.random().toString(36).substring(2, 11),
       asistenteId: finalAsistenteId,
       asistenteNombre: selectedAsistente.nombreCompleto,
-      asistenteAuthUid: selectedAsistente.authUid || currentAuthUid || existingCita?.asistenteAuthUid,
+      asistenteAuthUid:
+        selectedAsistente.authUid ||
+        existingCita?.asistenteAuthUid ||
+        (!isAdmin ? currentAuthUid : undefined),
       modalidadOrigen,
       operacionComercialId: existingCita?.operacionComercialId,
       fechaCita,
@@ -907,6 +910,7 @@ export default function CitasManager({
       setSuccessMsg('Registro enviado a la papelera de recuperación.');
       setTimeout(() => setSuccessMsg(''), 3500);
     } catch (err: any) {
+      setSoftDeleteTarget(null);
       setErrorMsg(err?.message || 'No se pudo mover el registro a la papelera.');
     }
   };
@@ -934,9 +938,13 @@ export default function CitasManager({
       });
       return;
     }
-    await onRestoreCita(cita);
-    setSuccessMsg(`Registro de ${cita.clienteNombre || cita.clienteCelular} restaurado correctamente.`);
-    setTimeout(() => setSuccessMsg(''), 3500);
+    try {
+      await onRestoreCita(cita);
+      setSuccessMsg(`Registro de ${cita.clienteNombre || cita.clienteCelular} restaurado correctamente.`);
+      setTimeout(() => setSuccessMsg(''), 3500);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo restaurar el registro.');
+    }
   };
 
   const isCitaLinkedToPaidSettlement = (cita: Cita) => {
@@ -1294,9 +1302,9 @@ export default function CitasManager({
             >
               {cita.direccionPropiedad || 'Sin dirección'}
             </span>
-            {cita.enlaceAnuncio && (
+            {getSafeHttpUrl(cita.enlaceAnuncio) && (
               <a
-                href={cita.enlaceAnuncio.startsWith('http') ? cita.enlaceAnuncio : `https://${cita.enlaceAnuncio}`}
+                href={getSafeHttpUrl(cita.enlaceAnuncio)!}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 mt-0.5"
@@ -3344,15 +3352,11 @@ export default function CitasManager({
                         </a>
                       )}
                     </div>
-                    {viewingCita.enlaceAnuncio && (
+                    {getSafeHttpUrl(viewingCita.enlaceAnuncio) && (
                       <div className="sm:col-span-2">
                         <span className="text-slate-400 block">Enlace del anuncio</span>
                         <a
-                          href={
-                            viewingCita.enlaceAnuncio.startsWith('http')
-                              ? viewingCita.enlaceAnuncio
-                              : `https://${viewingCita.enlaceAnuncio}`
-                          }
+                          href={getSafeHttpUrl(viewingCita.enlaceAnuncio)!}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-sky-400 hover:underline break-all"
@@ -3607,10 +3611,15 @@ export default function CitasManager({
               <button
                 type="button"
                 onClick={async () => {
-                  if (onRestoreCita) await onRestoreCita(restoreWarning.cita);
-                  setRestoreWarning(null);
-                  setSuccessMsg('Registro restaurado desde la papelera.');
-                  setTimeout(() => setSuccessMsg(''), 3500);
+                  try {
+                    if (onRestoreCita) await onRestoreCita(restoreWarning.cita);
+                    setRestoreWarning(null);
+                    setSuccessMsg('Registro restaurado desde la papelera.');
+                    setTimeout(() => setSuccessMsg(''), 3500);
+                  } catch (err: any) {
+                    setRestoreWarning(null);
+                    setErrorMsg(err?.message || 'No se pudo restaurar el registro.');
+                  }
                 }}
                 className="px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg cursor-pointer"
               >
@@ -3649,10 +3658,15 @@ export default function CitasManager({
               <button
                 type="button"
                 onClick={async () => {
-                  if (onHardDeleteCita) await onHardDeleteCita(hardDeleteTarget);
-                  setHardDeleteTarget(null);
-                  setSuccessMsg('Registro eliminado definitivamente.');
-                  setTimeout(() => setSuccessMsg(''), 3500);
+                  try {
+                    if (onHardDeleteCita) await onHardDeleteCita(hardDeleteTarget);
+                    setHardDeleteTarget(null);
+                    setSuccessMsg('Registro eliminado definitivamente.');
+                    setTimeout(() => setSuccessMsg(''), 3500);
+                  } catch (err: any) {
+                    setHardDeleteTarget(null);
+                    setErrorMsg(err?.message || 'No se pudo eliminar definitivamente el registro.');
+                  }
                 }}
                 className="px-3.5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
               >

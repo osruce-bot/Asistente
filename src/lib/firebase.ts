@@ -128,11 +128,11 @@ export function handleFirestoreError(
   return rawMessage;
 }
 
-// Utility function to recursively remove undefined properties (including inside arrays) before saving to Firestore
+// Utility function to recursively remove undefined and null properties (including inside arrays) before saving to Firestore
 function cleanFirestoreValue(val: any): any {
   if (Array.isArray(val)) {
     return val
-      .filter((item) => item !== undefined)
+      .filter((item) => item !== undefined && item !== null)
       .map((item) => cleanFirestoreValue(item));
   }
   if (val && typeof val === 'object' && !(val instanceof Date)) {
@@ -145,7 +145,7 @@ export function cleanFirestoreObject<T extends Record<string, any>>(obj: T): Rec
   const result: Record<string, any> = {};
   for (const key of Object.keys(obj)) {
     const val = obj[key];
-    if (val !== undefined) {
+    if (val !== undefined && val !== null) {
       result[key] = cleanFirestoreValue(val);
     }
   }
@@ -163,6 +163,31 @@ export function isFirestoreNetworkError(error: unknown): boolean {
     msg.includes('failed to fetch') ||
     msg.includes('unavailable')
   );
+}
+
+export function isFirestorePermissionError(error: unknown): boolean {
+  const code = String((error as any)?.code || '').toLowerCase();
+  const msg = String((error as any)?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+/**
+ * Traduce códigos de error de Firestore en mensajes claros en español sin ocultar la causa operativa.
+ */
+export function formatFirestoreUserError(
+  error: unknown,
+  fallback = 'No se pudo guardar el registro.',
+  context?: string
+): string {
+  const msg = String((error as any)?.message || '');
+  if (isFirestorePermissionError(error)) {
+    const suffix = context ? ` [${context}]` : '';
+    return `Permisos insuficientes en Firestore para completar esta operación${suffix}. Verifique que su sesión siga activa, que su rol tenga permiso para esta acción y que todos los campos obligatorios sean válidos.`;
+  }
+  if (isFirestoreNetworkError(error)) {
+    return 'No se pudo conectar con la nube (Firestore). Verifique su conexión a internet e intente nuevamente.';
+  }
+  return msg || fallback;
 }
 
 const ALLOWED_STORAGE_MIME_TYPES = new Set([

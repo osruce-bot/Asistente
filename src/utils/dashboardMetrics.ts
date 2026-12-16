@@ -20,7 +20,12 @@ import {
   isDateInRange,
   resolveDashboardPeriodRange,
 } from './date';
-import { getEffectiveModalidad, groupCommercialTotalsByCurrency } from './commercial';
+import {
+  getEffectiveModalidad,
+  getOperacionEstadoLabel,
+  groupCommercialTotalsByCurrency,
+  normalizeOperacionEstado,
+} from './commercial';
 import { getEffectiveMotivoCancelacion } from './citaStatus';
 import { getActiveBasicoProspeccionForDate, roundMoney2 } from './prospectionBonuses';
 import type { KpiDelta } from '../components/dashboard/KpiCard';
@@ -218,7 +223,7 @@ export function operacionToDrilldown(op: OperacionComercial): DrilldownRecord {
     title: `${op.inmuebleCodigo || op.id} · ${op.distritoPropiedad || 'Sin distrito'}`,
     subtitle: `${op.tipoPropiedad || 'Inmueble'} (${op.tipoOperacion}) · ${op.clienteNombre || 'Propietario'}`,
     date: op.fechaCierre || op.fechaCaptacion || op.fechaCreacion.slice(0, 10),
-    status: op.estado,
+    status: getOperacionEstadoLabel(normalizeOperacionEstado(op.estado)),
     asistente: op.asistenteOrigenNombre,
     operacionId: op.id,
   };
@@ -696,12 +701,14 @@ export function computeCommercialMetrics(params: {
   );
   const promedioInteracciones =
     allInteresados.length > 0 ? seguimientosRealizados / allInteresados.length : null;
-  const oportunidadesActivas = operaciones.filter(
-    (o) =>
-      o.estado !== EstadoOperacionComercial.CERRADO &&
-      o.estado !== EstadoOperacionComercial.CANCELADO &&
-      o.estado !== EstadoOperacionComercial.NO_CAPTADO
-  );
+  const oportunidadesActivas = operaciones.filter((o) => {
+    const st = normalizeOperacionEstado(o.estado);
+    return (
+      st !== EstadoOperacionComercial.CERRADO &&
+      st !== EstadoOperacionComercial.CANCELADO &&
+      st !== EstadoOperacionComercial.NO_CAPTADO
+    );
+  });
   const oportunidadesEstancadas = oportunidadesActivas.filter((o) => {
     const lastUpd = (o.fechaUltimaActualizacion || o.fechaCreacion || '').slice(0, 10);
     const d = diffDaysYmd(lastUpd, todayStr);
@@ -730,14 +737,9 @@ export function computeCommercialMetrics(params: {
       ? visitasRealizadas.length / oportunidadesActivas.length
       : null;
 
-  // 6.4 Gestión de cartera
+  // 6.4 Gestión de cartera (estado compacto CAPTADO + compatibilidad histórica)
   const carteraActiva = operaciones.filter(
-    (o) =>
-      o.estado === EstadoOperacionComercial.CAPTADO ||
-      o.estado === EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL ||
-      o.estado === EstadoOperacionComercial.PUBLICADO ||
-      o.estado === EstadoOperacionComercial.GESTION_COMERCIAL ||
-      o.estado === EstadoOperacionComercial.NEGOCIACION
+    (o) => normalizeOperacionEstado(o.estado) === EstadoOperacionComercial.CAPTADO
   );
   const carteraVenta = carteraActiva.filter((o) => o.tipoOperacion === TipoOperacionCita.VENTA);
   const carteraAlquiler = carteraActiva.filter((o) => o.tipoOperacion === TipoOperacionCita.ALQUILER);
@@ -777,9 +779,20 @@ export function computeCommercialMetrics(params: {
   );
   const contraofertas = allInteresados.filter((x) => x.item.ofertaEstado === 'ACEPTADA');
   const reservas = allInteresados.filter((x) => x.item.ofertaEstado === 'ACEPTADA');
-  const enNegociacion = operaciones.filter(
-    (o) => o.estado === EstadoOperacionComercial.NEGOCIACION
-  );
+  const enNegociacion = operaciones.filter((o) => {
+    const st = normalizeOperacionEstado(o.estado);
+    if (
+      st === EstadoOperacionComercial.CERRADO ||
+      st === EstadoOperacionComercial.CANCELADO ||
+      st === EstadoOperacionComercial.NO_CAPTADO
+    ) {
+      return false;
+    }
+    return (
+      o.estado === EstadoOperacionComercial.NEGOCIACION ||
+      (o.interesadosComerciales || []).some((i) => i.ofertaEstado === 'PENDIENTE_EVALUACION')
+    );
+  });
   const cerradas = operaciones.filter(
     (o) => o.estado === EstadoOperacionComercial.CERRADO
   );

@@ -704,35 +704,42 @@ export default function ConfigManager({
   };
 
   const handleSaveConfirmed = async () => {
-    await onSaveConfig({
-      ...config,
-      basicoProspeccionVigente: currentEffectiveBasicoProsp,
-      fechaVigenciaNuevoEsquemaProspeccion: fechaVigenciaNuevoEsquema || todayStr,
-      historialBasicoProspeccion: sortedBasicoHistory,
-      bonoAlquilerUsd: Math.max(0, Number(bonoAlquilerUsd) || BONO_ALQUILER_USD),
-      bonoVentaUsd: Math.max(0, Number(bonoVentaUsd) || BONO_VENTA_USD),
-      rmvVigente: currentEffectiveRmv,
-      bonoVentaPredeterminado: Number(bonoVenta),
-      bonoAlquilerPredeterminado: Number(bonoAlquiler),
-      historialRmv: sortedHistory,
-      historialCondicionesComerciales: sortedComercialHistory,
-      permisosAsistente,
-      permisosAsistenteComercial: permisosComercial,
-      nombreEmpresa: nombreEmpresa.trim() || 'Oscar Russo · RE/MAX Power Expo',
-      rucEmpresa: rucEmpresa.trim() || '10077932823',
-      alertasConfig: {
-        diasSinActividad: Math.max(1, Math.min(90, Math.round(Number(alertasConfig.diasSinActividad) || 7))),
-        diasCitaProxima: Math.max(0, Math.min(30, Math.round(Number(alertasConfig.diasCitaProxima) || 2))),
-        diasSeguimientoProximo: Math.max(0, Math.min(30, Math.round(Number(alertasConfig.diasSeguimientoProximo) || 1))),
-      },
-    });
+    setErrorMsg('');
+    try {
+      await onSaveConfig({
+        ...config,
+        basicoProspeccionVigente: currentEffectiveBasicoProsp,
+        fechaVigenciaNuevoEsquemaProspeccion: fechaVigenciaNuevoEsquema || todayStr,
+        historialBasicoProspeccion: sortedBasicoHistory,
+        bonoAlquilerUsd: Math.max(0, Number(bonoAlquilerUsd) || BONO_ALQUILER_USD),
+        bonoVentaUsd: Math.max(0, Number(bonoVentaUsd) || BONO_VENTA_USD),
+        rmvVigente: currentEffectiveRmv,
+        bonoVentaPredeterminado: Number(bonoVenta),
+        bonoAlquilerPredeterminado: Number(bonoAlquiler),
+        historialRmv: sortedHistory,
+        historialCondicionesComerciales: sortedComercialHistory,
+        permisosAsistente,
+        permisosAsistenteComercial: permisosComercial,
+        nombreEmpresa: nombreEmpresa.trim() || 'Oscar Russo · RE/MAX Power Expo',
+        rucEmpresa: rucEmpresa.trim() || '10077932823',
+        alertasConfig: {
+          diasSinActividad: Math.max(1, Math.min(90, Math.round(Number(alertasConfig.diasSinActividad) || 7))),
+          diasCitaProxima: Math.max(0, Math.min(30, Math.round(Number(alertasConfig.diasCitaProxima) || 2))),
+          diasSeguimientoProximo: Math.max(0, Math.min(30, Math.round(Number(alertasConfig.diasSeguimientoProximo) || 1))),
+        },
+      });
 
-    setConfirmSaveOpen(false);
-    setSuccessMsg('Configuración guardada y sincronizada correctamente.');
-    setTimeout(() => setSuccessMsg(''), 4000);
+      setConfirmSaveOpen(false);
+      setSuccessMsg('Configuración guardada y sincronizada correctamente.');
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err: any) {
+      setConfirmSaveOpen(false);
+      setErrorMsg(err?.message || 'No se pudo guardar la configuración en la nube.');
+    }
   };
 
   const resetToPeruDefaults = async () => {
+    setErrorMsg('');
     const defaultHistory: RmvHistoryEntry[] = sortedHistory.some(
       (h) => h.monto === 1130 && h.fechaVigencia === todayStr
     )
@@ -748,27 +755,31 @@ export default function ConfigManager({
           },
         ];
 
-    setHistorialRmv(defaultHistory);
-    setBonoVenta(150);
-    setBonoAlquiler(80);
-    setPermisosAsistente(DEFAULT_PERMISOS_ASISTENTE);
-    setPermisosComercial(DEFAULT_PERMISOS_ASISTENTE_COMERCIAL);
+    try {
+      await onSaveConfig({
+        ...config,
+        rmvVigente: 1130,
+        bonoVentaPredeterminado: 150,
+        bonoAlquilerPredeterminado: 80,
+        historialRmv: defaultHistory,
+        historialCondicionesComerciales: sortedComercialHistory,
+        permisosAsistente: DEFAULT_PERMISOS_ASISTENTE,
+        permisosAsistenteComercial: DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
+        nombreEmpresa: nombreEmpresa.trim() || 'Oscar Russo · RE/MAX Power Expo',
+        rucEmpresa: rucEmpresa.trim() || '10077932823',
+      });
 
-    await onSaveConfig({
-      ...config,
-      rmvVigente: 1130,
-      bonoVentaPredeterminado: 150,
-      bonoAlquilerPredeterminado: 80,
-      historialRmv: defaultHistory,
-      historialCondicionesComerciales: sortedComercialHistory,
-      permisosAsistente: DEFAULT_PERMISOS_ASISTENTE,
-      permisosAsistenteComercial: DEFAULT_PERMISOS_ASISTENTE_COMERCIAL,
-      nombreEmpresa: nombreEmpresa.trim() || 'Oscar Russo · RE/MAX Power Expo',
-      rucEmpresa: rucEmpresa.trim() || '10077932823',
-    });
+      setHistorialRmv(defaultHistory);
+      setBonoVenta(150);
+      setBonoAlquiler(80);
+      setPermisosAsistente(DEFAULT_PERMISOS_ASISTENTE);
+      setPermisosComercial(DEFAULT_PERMISOS_ASISTENTE_COMERCIAL);
 
-    setSuccessMsg('Valores estándar de ley restaurados conservando el historial previo.');
-    setTimeout(() => setSuccessMsg(''), 4000);
+      setSuccessMsg('Valores estándar de ley restaurados conservando el historial previo.');
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudieron restaurar los valores estándar.');
+    }
   };
 
   const handleRunBackup = async () => {

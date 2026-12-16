@@ -9,7 +9,7 @@ service cloud.firestore {
 
     // 2. Hardened Primitives
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id != '.' && id != '..' && !id.matches('.*(/|\\.\\.).*');
     }
 
     function incoming() {
@@ -31,13 +31,14 @@ service cloud.firestore {
     function isBootstrapEmail() {
       return isVerifiedSignedIn()
         && request.auth.token.email != null
-        && request.auth.token.email == 'osruce@gmail.com';
+        && request.auth.token.email.lower() == 'osruce@gmail.com';
     }
 
     function isAdmin() {
       return isVerifiedSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        isBootstrapEmail()
+        isBootstrapEmail() ||
+        (hasPerfil() && getUserPerfil().role == 'ADMIN' && getUserPerfil().activo == true)
       );
     }
 
@@ -60,6 +61,58 @@ service cloud.firestore {
     function isActiveCommercialAssistant() {
       return isActiveAssistant()
         && getUserPerfil().modalidad == 'COMISION_CIERRE';
+    }
+
+    // Lectura segura de permisos configurables en config_operativa/remax_expo
+    function hasConfigOperativa() {
+      return exists(/databases/$(database)/documents/config_operativa/remax_expo);
+    }
+
+    function getPermisosAsistente() {
+      return get(/databases/$(database)/documents/config_operativa/remax_expo).data.permisosAsistente;
+    }
+
+    function canAssistantEditRegistros() {
+      return !hasConfigOperativa()
+        || !('permisosAsistente' in get(/databases/$(database)/documents/config_operativa/remax_expo).data)
+        || getPermisosAsistente().get('puedeEditarRegistros', true) == true;
+    }
+
+    function canAssistantDeleteRegistros() {
+      return hasConfigOperativa()
+        && ('permisosAsistente' in get(/databases/$(database)/documents/config_operativa/remax_expo).data)
+        && getPermisosAsistente().get('puedeEliminarRegistros', false) == true;
+    }
+
+    function canAssistantChangeCierre() {
+      return hasConfigOperativa()
+        && ('permisosAsistente' in get(/databases/$(database)/documents/config_operativa/remax_expo).data)
+        && getPermisosAsistente().get('puedeCambiarEstadoCierre', false) == true;
+    }
+
+    function canAssistantRescheduleCalendar() {
+      return !hasConfigOperativa()
+        || !('permisosAsistente' in get(/databases/$(database)/documents/config_operativa/remax_expo).data)
+        || getPermisosAsistente().get('puedeReprogramarCalendario', true) == true;
+    }
+
+    function canAssistantRemoveCalendar() {
+      return hasConfigOperativa()
+        && ('permisosAsistente' in get(/databases/$(database)/documents/config_operativa/remax_expo).data)
+        && getPermisosAsistente().get('puedeQuitarDeCalendario', false) == true;
+    }
+
+    // Compatibilidad segura con registros históricos previos que pudieran carecer de id/ownerId embebido o tener id heredado distinto del docId
+    function preservesLegacyIdAndOwner(docId) {
+      return incoming().id == docId
+        && incoming().ownerId == 'remax_expo'
+        && (!('id' in existing()) || !(existing().id is string) || existing().id == '' || existing().id == docId || isAdmin())
+        && (!('ownerId' in existing()) || !(existing().ownerId is string) || existing().ownerId == '' || incoming().ownerId == existing().ownerId || isAdmin());
+    }
+
+    function preservesLegacyOwnerOnly() {
+      return incoming().ownerId == 'remax_expo'
+        && (!('ownerId' in existing()) || !(existing().ownerId is string) || existing().ownerId == '' || incoming().ownerId == existing().ownerId || isAdmin());
     }
 
     function isOptStr(data, field, maxLen) {
@@ -183,16 +236,16 @@ service cloud.firestore {
         ])
         && isReqStr(data, 'id', 1, 128)
         && isReqStr(data, 'nombreCompleto', 1, 160)
-        && isReqStr(data, 'dni', 1, 20)
+        && isReqStr(data, 'dni', 0, 20)
         && isOptStr(data, 'ruc', 20)
-        && isReqStr(data, 'celular', 1, 30)
+        && isReqStr(data, 'celular', 0, 30)
         && isReqStr(data, 'correo', 0, 200)
         && isReqStr(data, 'banco', 0, 80)
         && isReqStr(data, 'tipoCuenta', 0, 60)
         && isReqStr(data, 'numeroCuenta', 0, 60)
         && isReqStr(data, 'cci', 0, 60)
         && isReqStr(data, 'fechaIngreso', 1, 20)
-        && isReqStr(data, 'cargo', 1, 120)
+        && isReqStr(data, 'cargo', 0, 120)
         && data.sueldoBasico is number && data.sueldoBasico >= 0
         && data.activo is bool
         && (!('llamadasMensuales' in data) || data.llamadasMensuales is map)
@@ -225,7 +278,7 @@ service cloud.firestore {
         && isReqStr(data, 'fechaCita', 0, 20)
         && isReqStr(data, 'horaCita', 0, 20)
         && isReqStr(data, 'clienteNombre', 0, 160)
-        && isReqStr(data, 'clienteCelular', 1, 30)
+        && isReqStr(data, 'clienteCelular', 0, 30)
         && isReqStr(data, 'direccionPropiedad', 0, 300)
         && isOptStr(data, 'distritoPropiedad', 100)
         && isReqStr(data, 'tipoPropiedad', 1, 80)
@@ -614,8 +667,8 @@ service cloud.firestore {
         && isValidId(uid)
         && isValidPerfilAcceso(incoming(), uid)
         && isAdmin()
-        && incoming().uid == existing().uid
-        && incoming().ownerId == existing().ownerId;
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && preservesLegacyOwnerOnly();
       allow delete: if false;
     }
 
@@ -626,9 +679,8 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(asistenteId)
         && isValidBovedaAcceso(incoming(), asistenteId)
-        && incoming().id == existing().id
-        && incoming().asistenteId == existing().asistenteId
-        && incoming().ownerId == existing().ownerId;
+        && preservesLegacyIdAndOwner(asistenteId)
+        && (!('asistenteId' in existing()) || incoming().asistenteId == existing().asistenteId);
       allow delete: if isAdmin() && isValidId(asistenteId);
     }
 
@@ -639,7 +691,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(configId)
         && isValidConfigGeneral(incoming())
-        && incoming().ownerId == existing().ownerId;
+        && preservesLegacyOwnerOnly();
       allow delete: if false;
     }
 
@@ -653,7 +705,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(configId)
         && isValidConfigOperativa(incoming())
-        && incoming().ownerId == existing().ownerId;
+        && preservesLegacyOwnerOnly();
       allow delete: if false;
     }
 
@@ -669,8 +721,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(asistenteId)
         && isValidAsistente(incoming())
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId;
+        && preservesLegacyIdAndOwner(asistenteId);
       allow delete: if isAdmin() && isValidId(asistenteId);
     }
 
@@ -688,6 +739,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(citaId)
         && isValidCita(incoming())
+        && incoming().id == citaId
         && (
           isAdmin() ||
           (
@@ -700,20 +752,42 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(citaId)
         && isValidCita(incoming())
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId
+        && preservesLegacyIdAndOwner(citaId)
         && (
           isAdmin() ||
           (
             isActiveAssistant()
-            && existing().asistenteAuthUid == request.auth.uid
-            && incoming().asistenteAuthUid == existing().asistenteAuthUid
+            && (
+              existing().asistenteAuthUid == request.auth.uid ||
+              (!('asistenteAuthUid' in existing()) && existing().asistenteId == getUserPerfil().asistenteId)
+            )
+            && incoming().asistenteAuthUid == request.auth.uid
             && incoming().asistenteId == existing().asistenteId
+            && (!('modalidadOrigen' in existing()) || incoming().modalidadOrigen == existing().modalidadOrigen)
             && (!('eliminado' in existing()) || existing().eliminado != true)
             && existing().estadoCierre != 'LIQUIDADO'
             && incoming().estadoCierre != 'LIQUIDADO'
             && incoming().montoBono == existing().montoBono
+            // Cumplimiento de permisos configurables en servidor
+            && (incoming().get('eliminado', false) != true || canAssistantDeleteRegistros())
+            && (incoming().estadoCierre == existing().estadoCierre || canAssistantChangeCierre())
+            && (
+              canAssistantEditRegistros() ||
+              (
+                canAssistantRescheduleCalendar()
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'fechaCita', 'horaCita', 'fechaNuevaLlamada', 'estadoCita', 'ultimaActividad', 'historialCambios'
+                ])
+              ) ||
+              (
+                canAssistantRemoveCalendar()
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'fechaCita', 'horaCita', 'fechaNuevaLlamada', 'estadoCita', 'ultimaActividad', 'historialCambios'
+                ])
+              )
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
+              'asistenteNombre', 'asistenteAuthUid', 'modalidadOrigen',
               'fechaCita', 'horaCita', 'clienteNombre', 'clienteCelular',
               'direccionPropiedad', 'distritoPropiedad', 'tipoPropiedad',
               'tipoOperacion', 'estadoCita', 'estadoCierre', 'fechaCierre',
@@ -744,7 +818,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(phoneHash)
         && isValidTelefonoHash(incoming(), phoneHash)
-        && incoming().ownerId == existing().ownerId
+        && preservesLegacyOwnerOnly()
         && (
           isAdmin() ||
           (isActiveAssistant() && existing().asistenteOrigenUid == request.auth.uid && incoming().asistenteOrigenUid == existing().asistenteOrigenUid)
@@ -759,8 +833,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(liquidacionId)
         && isValidLiquidacionMensual(incoming())
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId;
+        && preservesLegacyIdAndOwner(liquidacionId);
       allow delete: if isAdmin() && isValidId(liquidacionId);
     }
 
@@ -784,17 +857,13 @@ service cloud.firestore {
             isActiveCommercialAssistant()
             && incoming().asistenteOrigenUid == request.auth.uid
             && incoming().asistenteOrigenId == getUserPerfil().asistenteId
-            && incoming().estado in [
-              'PROSPECTO', 'CONTACTADO', 'INTERESADO', 'CITA_AGENDADA',
-              'CITA_CONFIRMADA', 'CITA_REALIZADA', 'PRODUCCION_AUDIOVISUAL'
-            ]
+            && incoming().estado in ['PROSPECTO', 'CITA_AGENDADA']
           )
         );
       allow update: if isSignedIn()
         && isValidId(operacionId)
         && isValidOperacionComercial(incoming())
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId
+        && preservesLegacyIdAndOwner(operacionId)
         && incoming().asistenteOrigenId == existing().asistenteOrigenId
         && (
           isAdmin() ||
@@ -806,10 +875,10 @@ service cloud.firestore {
               'PROSPECTO', 'CONTACTADO', 'INTERESADO', 'CITA_AGENDADA',
               'CITA_CONFIRMADA', 'CITA_REALIZADA', 'CAPTADO', 'PRODUCCION_AUDIOVISUAL'
             ]
-            && incoming().estado in [
-              'PROSPECTO', 'CONTACTADO', 'INTERESADO', 'CITA_AGENDADA',
-              'CITA_CONFIRMADA', 'CITA_REALIZADA', 'PRODUCCION_AUDIOVISUAL'
-            ]
+            && (
+              incoming().estado in ['PROSPECTO', 'CITA_AGENDADA'] ||
+              (existing().estado == 'CAPTADO' && incoming().estado == 'CAPTADO')
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'estado', 'historial', 'fechaUltimaActualizacion', 'fechaPrimeraRespuesta',
               'fechaCitaAgendada', 'horaCitaAgendada', 'produccionAudiovisualNotas',
@@ -839,9 +908,8 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(bonoId)
         && isValidBonoProspeccion(incoming(), bonoId)
-        && incoming().id == existing().id
+        && preservesLegacyIdAndOwner(bonoId)
         && incoming().operacionUniqueId == existing().operacionUniqueId
-        && incoming().ownerId == existing().ownerId
         && (
           // Mientras no esté PAGADO, el administrador puede validar honorarios, incluir en liquidación, pagar o anular
           (
@@ -893,9 +961,8 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(operacionId)
         && isValidDatosEconomicos(incoming())
-        && incoming().id == existing().id
+        && preservesLegacyIdAndOwner(operacionId)
         && incoming().operacionId == existing().operacionId
-        && incoming().ownerId == existing().ownerId
         && existing().estadoEconomico != 'PAGADA';
       allow delete: if isAdmin() && isValidId(operacionId);
     }
@@ -927,9 +994,8 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(liquidacionId)
         && isValidLiquidacionComercial(incoming())
-        && incoming().id == existing().id
+        && preservesLegacyIdAndOwner(liquidacionId)
         && incoming().operacionId == existing().operacionId
-        && incoming().ownerId == existing().ownerId
         && (
           (isAdmin() && existing().estadoEconomico != 'PAGADA') ||
           (
@@ -968,7 +1034,14 @@ service cloud.firestore {
         && isValidAuditLog(incoming())
         && (
           isAdmin() ||
-          (isActiveAssistant() && (incoming().usuario == request.auth.token.email || incoming().usuario == getUserPerfil().usuarioAcceso))
+          (
+            isActiveAssistant()
+            && (
+              incoming().usuario == request.auth.token.email ||
+              incoming().usuario == getUserPerfil().usuarioAcceso ||
+              incoming().usuario == getUserPerfil().nombre
+            )
+          )
         );
       allow update, delete: if false;
     }

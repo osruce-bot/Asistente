@@ -79,9 +79,9 @@ interface ReportesLiquidacionProps {
     montoAdelanto?: number,
     reciboAdelantoEntregado?: boolean,
     payrollSnapshot?: Partial<LiquidacionMensual>
-  ) => void;
-  onUpdateLiquidacion?: (liq: LiquidacionMensual, customAudit?: Partial<AuditLog>) => void;
-  onDeleteLiquidacion?: (liqId: string) => void;
+  ) => void | Promise<void>;
+  onUpdateLiquidacion?: (liq: LiquidacionMensual, customAudit?: Partial<AuditLog>) => void | Promise<void>;
+  onDeleteLiquidacion?: (liqId: string) => void | Promise<void>;
   onSyncBonosProspeccion?: () => Promise<number>;
   onUpdateBonoHonorarios?: (
     bono: BonoProspeccion,
@@ -430,7 +430,7 @@ export default function ReportesLiquidacion({
     };
   };
 
-  const handleValidateLiquidacion = (row: MonthlyPayrollRow) => {
+  const handleValidateLiquidacion = async (row: MonthlyPayrollRow) => {
     if (!onUpdateLiquidacion) return;
     const nowIso = new Date().toISOString();
     const updated = buildUpdatedLiqFromRow(row, {
@@ -438,15 +438,19 @@ export default function ReportesLiquidacion({
       validadoPor: currentUserName,
       fechaValidacion: nowIso,
     });
-    onUpdateLiquidacion(updated, {
-      action: 'PAGO_PLANILLA',
-      details: `Liquidación de ${row.asistente.nombreCompleto} (${selectedMonth}) marcada como Validada por ${currentUserName}.`,
-      monto: row.totalMensual,
-    });
-    showToast(`Liquidación de ${row.asistente.nombreCompleto} validada.`);
+    try {
+      await onUpdateLiquidacion(updated, {
+        action: 'PAGO_PLANILLA',
+        details: `Liquidación de ${row.asistente.nombreCompleto} (${selectedMonth}) marcada como Validada por ${currentUserName}.`,
+        monto: row.totalMensual,
+      });
+      showToast(`Liquidación de ${row.asistente.nombreCompleto} validada.`);
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo validar la liquidación.', 'error');
+    }
   };
 
-  const handleConfirmAjusteAutorizado = (e: React.FormEvent) => {
+  const handleConfirmAjusteAutorizado = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ajusteRow || !onUpdateLiquidacion) return;
     const montoNum = round2(parseFloat(ajusteMonto));
@@ -471,20 +475,24 @@ export default function ReportesLiquidacion({
     const updated = buildUpdatedLiqFromRow(ajusteRow, {
       ajustesAutorizados: [...existingAjustes, nuevoAjuste],
     });
-    onUpdateLiquidacion(updated, {
-      action: 'PAGO_PLANILLA',
-      details: `Ajuste autorizado (${formatPEN(montoNum)}) para ${ajusteRow.asistente.nombreCompleto} (${selectedMonth}). Motivo: ${nuevoAjuste.motivo}.`,
-      monto: montoNum,
-    });
-    setAjusteRow(null);
-    setAjusteMonto('');
-    setAjusteMotivo('');
-    setAjusteError('');
-    showToast('Ajuste autorizado registrado en la liquidación y auditoría.');
+    try {
+      await onUpdateLiquidacion(updated, {
+        action: 'PAGO_PLANILLA',
+        details: `Ajuste autorizado (${formatPEN(montoNum)}) para ${ajusteRow.asistente.nombreCompleto} (${selectedMonth}). Motivo: ${nuevoAjuste.motivo}.`,
+        monto: montoNum,
+      });
+      setAjusteRow(null);
+      setAjusteMonto('');
+      setAjusteMotivo('');
+      setAjusteError('');
+      showToast('Ajuste autorizado registrado en la liquidación y auditoría.');
+    } catch (err: any) {
+      setAjusteError(err?.message || 'No se pudo registrar el ajuste autorizado.');
+    }
   };
 
   // Ajustar monto programado de quincena y adelantos
-  const handleSaveQuincenaProgramada = (row: MonthlyPayrollRow, newProgramado: number) => {
+  const handleSaveQuincenaProgramada = async (row: MonthlyPayrollRow, newProgramado: number) => {
     if (!onUpdateLiquidacion || row.esCerradaHistorica) return;
     const clampedProg = round2(Math.max(0, Math.min(newProgramado, row.totalMensual - row.adelantosAdicionales)));
     const newFinMesCalc = round2(Math.max(0, row.totalMensual - row.adelantosAdicionales - clampedProg));
@@ -496,15 +504,19 @@ export default function ReportesLiquidacion({
       finMesEstado: computePagoEstado(newFinMesCalc, row.finMesPagado),
     });
 
-    onUpdateLiquidacion(updated, {
-      action: 'PAGO_PLANILLA',
-      details: `Se ajustó la quincena programada a ${formatPEN(clampedProg)} para ${row.asistente.nombreCompleto} (${selectedMonth}). Nuevo saldo fin de mes: ${formatPEN(newFinMesCalc)}.`,
-      monto: clampedProg,
-    });
-    showToast(`Quincena programada actualizada a ${formatPEN(clampedProg)}. Saldo fin de mes recalculado.`);
+    try {
+      await onUpdateLiquidacion(updated, {
+        action: 'PAGO_PLANILLA',
+        details: `Se ajustó la quincena programada a ${formatPEN(clampedProg)} para ${row.asistente.nombreCompleto} (${selectedMonth}). Nuevo saldo fin de mes: ${formatPEN(newFinMesCalc)}.`,
+        monto: clampedProg,
+      });
+      showToast(`Quincena programada actualizada a ${formatPEN(clampedProg)}. Saldo fin de mes recalculado.`);
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo actualizar la quincena programada.', 'error');
+    }
   };
 
-  const handleSaveAdelantoAdicional = (row: MonthlyPayrollRow, monto: number) => {
+  const handleSaveAdelantoAdicional = async (row: MonthlyPayrollRow, monto: number) => {
     if (!onUpdateLiquidacion || row.esCerradaHistorica) return;
     const clean = round2(Math.max(0, Math.min(monto, row.totalMensual)));
     const newFinMesCalc = round2(Math.max(0, row.totalMensual - clean - row.quincenaProgramada));
@@ -515,16 +527,20 @@ export default function ReportesLiquidacion({
       finMesEstado: computePagoEstado(newFinMesCalc, row.finMesPagado),
     });
 
-    onUpdateLiquidacion(updated, {
-      action: 'PAGO_PLANILLA',
-      details: `Se actualizaron adelantos adicionales a ${formatPEN(clean)} para ${row.asistente.nombreCompleto} (${selectedMonth}).`,
-      monto: clean,
-    });
-    showToast(`Adelantos adicionales actualizados a ${formatPEN(clean)}.`);
+    try {
+      await onUpdateLiquidacion(updated, {
+        action: 'PAGO_PLANILLA',
+        details: `Se actualizaron adelantos adicionales a ${formatPEN(clean)} para ${row.asistente.nombreCompleto} (${selectedMonth}).`,
+        monto: clean,
+      });
+      showToast(`Adelantos adicionales actualizados a ${formatPEN(clean)}.`);
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudieron actualizar los adelantos adicionales.', 'error');
+    }
   };
 
   // Registro administrativo de pago (Quincena o Fin de Mes) evitando duplicados/excesos
-  const handleRegisterBlockPayment = (
+  const handleRegisterBlockPayment = async (
     row: MonthlyPayrollRow,
     block: 'quincena' | 'fin_mes',
     amountInput: number,
@@ -579,33 +595,37 @@ export default function ReportesLiquidacion({
 
     const updated = buildUpdatedLiqFromRow(row, patch);
 
-    onUpdateLiquidacion(updated, {
-      action: 'PAGO_PLANILLA',
-      details: `Registro administrativo de pago (${block === 'quincena' ? 'Quincena' : 'Fin de mes'}) para ${row.asistente.nombreCompleto} (${selectedMonth}): ${formatPEN(cleanAmount)} (${getPagoLabel(newEstado)}) con fecha ${effectiveDate}.`,
-      monto: cleanAmount,
-    });
+    try {
+      await onUpdateLiquidacion(updated, {
+        action: 'PAGO_PLANILLA',
+        details: `Registro administrativo de pago (${block === 'quincena' ? 'Quincena' : 'Fin de mes'}) para ${row.asistente.nombreCompleto} (${selectedMonth}): ${formatPEN(cleanAmount)} (${getPagoLabel(newEstado)}) con fecha ${effectiveDate}.`,
+        monto: cleanAmount,
+      });
 
-    if (block === 'quincena') {
-      setQPagoMontoDrafts((p) => {
-        const copy = { ...p };
-        delete copy[key];
-        return copy;
-      });
-    } else {
-      setFPagoMontoDrafts((p) => {
-        const copy = { ...p };
-        delete copy[key];
-        return copy;
-      });
+      if (block === 'quincena') {
+        setQPagoMontoDrafts((p) => {
+          const copy = { ...p };
+          delete copy[key];
+          return copy;
+        });
+      } else {
+        setFPagoMontoDrafts((p) => {
+          const copy = { ...p };
+          delete copy[key];
+          return copy;
+        });
+      }
+
+      showToast(
+        `Pago de ${block === 'quincena' ? 'quincena' : 'fin de mes'} registrado: ${formatPEN(cleanAmount)} (${getPagoLabel(newEstado)}).`
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo registrar el pago.', 'error');
     }
-
-    showToast(
-      `Pago de ${block === 'quincena' ? 'quincena' : 'fin de mes'} registrado: ${formatPEN(cleanAmount)} (${getPagoLabel(newEstado)}).`
-    );
   };
 
   // Control RxH independiente
-  const handleSaveRxhBlock = (
+  const handleSaveRxhBlock = async (
     row: MonthlyPayrollRow,
     block: 'quincena' | 'fin_mes',
     estado: RxhEstado,
@@ -632,20 +652,24 @@ export default function ReportesLiquidacion({
           };
 
     const updated = buildUpdatedLiqFromRow(row, patch);
-    onUpdateLiquidacion(updated, {
-      action: 'ENTREGA_RHE',
-      details: `Control RxH ${block === 'quincena' ? 'Quincena' : 'Fin de mes'} actualizado a "${estado === 'recibido' ? 'Recibido' : 'Pendiente'}"${cleanNum ? ` (N° ${cleanNum})` : ''} para ${row.asistente.nombreCompleto} (${selectedMonth}).`,
-      monto: block === 'quincena' ? row.quincenaPagada : row.finMesPagado,
-    });
-    showToast(
-      `Control RxH (${block === 'quincena' ? 'Quincena' : 'Fin de mes'}) guardado como ${
-        estado === 'recibido' ? 'Recibido' : 'Pendiente'
-      }.`
-    );
+    try {
+      await onUpdateLiquidacion(updated, {
+        action: 'ENTREGA_RHE',
+        details: `Control RxH ${block === 'quincena' ? 'Quincena' : 'Fin de mes'} actualizado a "${estado === 'recibido' ? 'Recibido' : 'Pendiente'}"${cleanNum ? ` (N° ${cleanNum})` : ''} para ${row.asistente.nombreCompleto} (${selectedMonth}).`,
+        monto: block === 'quincena' ? row.quincenaPagada : row.finMesPagado,
+      });
+      showToast(
+        `Control RxH (${block === 'quincena' ? 'Quincena' : 'Fin de mes'}) guardado como ${
+          estado === 'recibido' ? 'Recibido' : 'Pendiente'
+        }.`
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo guardar el control de RxH.', 'error');
+    }
   };
 
   // Liquidación formal de bonos cerrados
-  const executeBonosLiquidation = () => {
+  const executeBonosLiquidation = async () => {
     if (!confirmBonosRow) return;
     const row = confirmBonosRow;
     const ids = row.closedCitas.map((c) => c.id);
@@ -672,20 +696,25 @@ export default function ReportesLiquidacion({
       rxhFinMesNumero: row.rxhFinMesNumero,
     };
 
-    onLiquidateAppointments(
-      row.asistente.id,
-      selectedMonth,
-      ids,
-      row.sueldoBase,
-      row.totalBonos,
-      row.quincenaPagada,
-      row.rxhQuincenaEstado === 'recibido',
-      snapshot
-    );
-    setConfirmBonosRow(null);
-    showToast(
-      `Bonos cerrados liquidados para ${row.asistente.nombreCompleto}. Las citas pasaron a estado Liquidado.`
-    );
+    try {
+      await onLiquidateAppointments(
+        row.asistente.id,
+        selectedMonth,
+        ids,
+        row.sueldoBase,
+        row.totalBonos,
+        row.quincenaPagada,
+        row.rxhQuincenaEstado === 'recibido',
+        snapshot
+      );
+      setConfirmBonosRow(null);
+      showToast(
+        `Bonos cerrados liquidados para ${row.asistente.nombreCompleto}. Las citas pasaron a estado Liquidado.`
+      );
+    } catch (err: any) {
+      setConfirmBonosRow(null);
+      showToast(err?.message || 'No se pudieron liquidar los bonos.', 'error');
+    }
   };
 
   // Descargas de boleta y TXT
@@ -810,12 +839,12 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
 
   // Años disponibles para filtro de historial (solo asistentes activos)
   const availableYears = useMemo(() => {
-    const years = new Set<string>([String(new Date().getFullYear())]);
+    const years = new Set<string>([todayStr.slice(0, 4)]);
     activeLiquidaciones.forEach((l) => {
       if (l.mes && l.mes.length >= 4) years.add(l.mes.slice(0, 4));
     });
     return Array.from(years).sort((a, b) => b.localeCompare(a));
-  }, [activeLiquidaciones]);
+  }, [activeLiquidaciones, todayStr]);
 
   // Historial filtrado (6 criterios, solo asistentes activos)
   const filteredHistory = useMemo(() => {
@@ -907,27 +936,35 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
     setEditCci(liq.cci || '');
   };
 
-  const saveEditing = (liq: LiquidacionMensual) => {
+  const saveEditing = async (liq: LiquidacionMensual) => {
     if (!onUpdateLiquidacion) return;
     const totalNet = round2(editSueldo + editBonos - editAdelanto);
-    onUpdateLiquidacion({
-      ...liq,
-      sueldoBasico: editSueldo,
-      totalBonos: editBonos,
-      montoAdelantoQuincena: editAdelanto,
-      montoTotal: totalNet,
-      banco: editBanco,
-      numeroCuenta: editCuenta,
-      cci: editCci,
-    });
-    setEditingLiqId(null);
-    showToast('Registro actualizado en el historial.');
+    try {
+      await onUpdateLiquidacion({
+        ...liq,
+        sueldoBasico: editSueldo,
+        totalBonos: editBonos,
+        montoAdelantoQuincena: editAdelanto,
+        montoTotal: totalNet,
+        banco: editBanco,
+        numeroCuenta: editCuenta,
+        cci: editCci,
+      });
+      setEditingLiqId(null);
+      showToast('Registro actualizado en el historial.');
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo actualizar el registro histórico.', 'error');
+    }
   };
 
-  const confirmDelete = (liqId: string) => {
+  const confirmDelete = async (liqId: string) => {
     if (onDeleteLiquidacion) {
-      onDeleteLiquidacion(liqId);
-      showToast('Registro eliminado del historial y citas revertidas a Cerrado.');
+      try {
+        await onDeleteLiquidacion(liqId);
+        showToast('Registro eliminado del historial y citas revertidas a Cerrado.');
+      } catch (err: any) {
+        showToast(err?.message || 'No se pudo eliminar el registro.', 'error');
+      }
     }
     setConfirmDeleteId(null);
   };
@@ -2242,17 +2279,21 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                         <td className="p-3">
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={async () => {
                               if (!onUpdateLiquidacion) return;
                               const next: RxhEstado =
                                 rxhQEst === 'recibido' ? 'pendiente' : 'recibido';
-                              onUpdateLiquidacion({
-                                ...liq,
-                                rxhQuincenaEstado: next,
-                                rxhQuincenaFecha:
-                                  next === 'recibido' ? liq.rxhQuincenaFecha || todayStr : '',
-                                reciboAdelantoEntregado: next === 'recibido',
-                              });
+                              try {
+                                await onUpdateLiquidacion({
+                                  ...liq,
+                                  rxhQuincenaEstado: next,
+                                  rxhQuincenaFecha:
+                                    next === 'recibido' ? liq.rxhQuincenaFecha || todayStr : '',
+                                  reciboAdelantoEntregado: next === 'recibido',
+                                });
+                              } catch (err: any) {
+                                showToast(err?.message || 'No se pudo actualizar el RxH.', 'error');
+                              }
                             }}
                             className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${getRxhBadgeClass(
                               rxhQEst
@@ -2269,17 +2310,21 @@ SALDO PENDIENTE TOTAL:       ${formatPEN(row.saldoPendiente)}
                         <td className="p-3">
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={async () => {
                               if (!onUpdateLiquidacion) return;
                               const next: RxhEstado =
                                 rxhFEst === 'recibido' ? 'pendiente' : 'recibido';
-                              onUpdateLiquidacion({
-                                ...liq,
-                                rxhFinMesEstado: next,
-                                rxhFinMesFecha:
-                                  next === 'recibido' ? liq.rxhFinMesFecha || todayStr : '',
-                                reciboHonorariosEntregado: next === 'recibido',
-                              });
+                              try {
+                                await onUpdateLiquidacion({
+                                  ...liq,
+                                  rxhFinMesEstado: next,
+                                  rxhFinMesFecha:
+                                    next === 'recibido' ? liq.rxhFinMesFecha || todayStr : '',
+                                  reciboHonorariosEntregado: next === 'recibido',
+                                });
+                              } catch (err: any) {
+                                showToast(err?.message || 'No se pudo actualizar el RxH.', 'error');
+                              }
                             }}
                             className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${getRxhBadgeClass(
                               rxhFEst

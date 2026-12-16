@@ -53,6 +53,7 @@ import {
   getOperacionEstadoBadge,
   getOperacionEstadoLabel,
   getRepartoLabel,
+  normalizeOperacionEstado,
   resolveEffectiveCommercialCondition,
 } from '../utils/commercial';
 import { formatCurrency } from '../utils/currency';
@@ -147,7 +148,7 @@ export default function OperacionesComerciales({
   // Panel detalle / cambio de estado
   const [activeOpId, setActiveOpId] = useState<string | null>(null);
   const [nextEstado, setNextEstado] = useState<EstadoOperacionComercial>(
-    EstadoOperacionComercial.CONTACTADO
+    EstadoOperacionComercial.PROSPECTO
   );
   const [estadoNota, setEstadoNota] = useState('');
   const [isReprogramacion, setIsReprogramacion] = useState(false);
@@ -219,7 +220,7 @@ export default function OperacionesComerciales({
   }, [citas, asistentes, activeAsistentesIds]);
 
   const generateInmuebleCode = () => {
-    const year = new Date().getFullYear();
+    const year = getLocalDateString().slice(0, 4);
     const seq = String(operaciones.length + 1).padStart(4, '0');
     const rand = Math.random().toString(36).substring(2, 4).toUpperCase();
     return `INM-${year}-${seq}${rand}`;
@@ -251,7 +252,7 @@ export default function OperacionesComerciales({
 
   useEffect(() => {
     if (!activeOp) return;
-    setNextEstado(activeOp.estado);
+    setNextEstado(normalizeOperacionEstado(activeOp.estado));
     setEstadoNota('');
     setIsReprogramacion(false);
     setReprogFecha(activeOp.fechaCitaAgendada || '');
@@ -456,24 +457,16 @@ export default function OperacionesComerciales({
       return;
     }
 
-    if (!isAdmin && !ASSISTANT_ALLOWED_OP_STATES.includes(activeOp.estado)) {
+    const normalizedCurrentEstado = normalizeOperacionEstado(activeOp.estado);
+    if (!isAdmin && !ASSISTANT_ALLOWED_OP_STATES.includes(normalizedCurrentEstado)) {
       setErrorMsg(
         'Esta operación ya avanzó a una etapa administrada por Oscar Russo. Solo puede consultar su seguimiento.'
       );
       return;
     }
 
-    if (
-      nextEstado === EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL &&
-      !isAdmin &&
-      !permisosComercial.puedeRegistrarAudiovisual
-    ) {
-      setErrorMsg('No tiene permiso habilitado para registrar producción audiovisual.');
-      return;
-    }
-
     const existingEcon = economicByOpId.get(activeOp.id);
-    if (existingEcon?.estadoEconomico === 'PAGADA' && nextEstado !== activeOp.estado) {
+    if (existingEcon?.estadoEconomico === 'PAGADA' && nextEstado !== normalizedCurrentEstado) {
       setErrorMsg(
         'Esta operación ya tiene comisión liquidada y pagada; su estado comercial no puede revertirse.'
       );
@@ -489,7 +482,7 @@ export default function OperacionesComerciales({
 
     const newEntry: OperacionHistorialEntry = {
       fecha: nowIso,
-      estadoAnterior: activeOp.estado,
+      estadoAnterior: normalizedCurrentEstado,
       estadoNuevo: nextEstado,
       usuario: currentUserName,
       rol: isAdmin ? 'ADMIN' : 'ASISTENTE',
@@ -503,7 +496,7 @@ export default function OperacionesComerciales({
       fechaUltimaActualizacion: nowIso,
       fechaPrimeraRespuesta:
         !activeOp.fechaPrimeraRespuesta &&
-        activeOp.estado === EstadoOperacionComercial.PROSPECTO &&
+        normalizedCurrentEstado === EstadoOperacionComercial.PROSPECTO &&
         nextEstado !== EstadoOperacionComercial.PROSPECTO
           ? nowIso
           : activeOp.fechaPrimeraRespuesta,
@@ -514,7 +507,7 @@ export default function OperacionesComerciales({
           ? todayStr
           : activeOp.fechaCaptacion,
       fechaPublicacion:
-        nextEstado === EstadoOperacionComercial.PUBLICADO && !activeOp.fechaPublicacion
+        isAdmin && portalUrls.trim() && !activeOp.fechaPublicacion
           ? todayStr
           : activeOp.fechaPublicacion,
       fechaCierre:
@@ -812,7 +805,9 @@ export default function OperacionesComerciales({
   const filteredOps = useMemo(() => {
     return activeOperaciones
       .filter((op) => {
-        if (filterEstado !== 'TODOS' && op.estado !== filterEstado) return false;
+        if (filterEstado !== 'TODOS' && normalizeOperacionEstado(op.estado) !== filterEstado) {
+          return false;
+        }
         if (filterTipo !== 'TODOS' && op.tipoOperacion !== filterTipo) return false;
         if (isAdmin && filterAsistente !== 'TODOS' && op.asistenteOrigenId !== filterAsistente) {
           return false;
@@ -842,27 +837,17 @@ export default function OperacionesComerciales({
   );
 
   const stageSummary = useMemo(() => {
-    const captadas = activeOperaciones.filter((o) =>
-      [
-        EstadoOperacionComercial.CAPTADO,
-        EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL,
-        EstadoOperacionComercial.PUBLICADO,
-        EstadoOperacionComercial.GESTION_COMERCIAL,
-        EstadoOperacionComercial.NEGOCIACION,
-      ].includes(o.estado)
+    const captadas = activeOperaciones.filter(
+      (o) => normalizeOperacionEstado(o.estado) === EstadoOperacionComercial.CAPTADO
     ).length;
     const cerradas = activeOperaciones.filter(
-      (o) => o.estado === EstadoOperacionComercial.CERRADO
+      (o) => normalizeOperacionEstado(o.estado) === EstadoOperacionComercial.CERRADO
     ).length;
     const enProspeccion = activeOperaciones.filter((o) =>
       [
         EstadoOperacionComercial.PROSPECTO,
-        EstadoOperacionComercial.CONTACTADO,
-        EstadoOperacionComercial.INTERESADO,
         EstadoOperacionComercial.CITA_AGENDADA,
-        EstadoOperacionComercial.CITA_CONFIRMADA,
-        EstadoOperacionComercial.CITA_REALIZADA,
-      ].includes(o.estado)
+      ].includes(normalizeOperacionEstado(o.estado))
     ).length;
     return { total: activeOperaciones.length, enProspeccion, captadas, cerradas };
   }, [activeOperaciones]);
@@ -877,7 +862,7 @@ export default function OperacionesComerciales({
             Operaciones inmobiliarias
           </h2>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Flujo de 15 estados con vinculación permanente al asistente comercial origen, trazabilidad histórica y cierre económico congelado.
+            Flujo compacto de 7 estados con vinculación permanente al asistente comercial origen, trazabilidad histórica y cierre económico congelado.
           </p>
         </div>
 
@@ -976,7 +961,7 @@ export default function OperacionesComerciales({
             onChange={(e) => setFilterEstado(e.target.value)}
             className="w-full py-2 px-3 text-sm bg-[#0B1120] border border-[#2A3B5C] rounded-lg text-white focus:outline-none focus:border-sky-400"
           >
-            <option value="TODOS">Todos los estados (15)</option>
+            <option value="TODOS">Todos los estados (7)</option>
             {ALL_OP_STATES_ORDERED.map((st) => (
               <option key={st} value={st}>
                 {getOperacionEstadoLabel(st)}
@@ -1467,7 +1452,10 @@ export default function OperacionesComerciales({
                   )}
                 </div>
 
-                {!isAdmin && !ASSISTANT_ALLOWED_OP_STATES.includes(activeOp.estado) ? (
+                {!isAdmin &&
+                !ASSISTANT_ALLOWED_OP_STATES.includes(
+                  normalizeOperacionEstado(activeOp.estado)
+                ) ? (
                   <div className="p-3 bg-sky-950/30 border border-sky-500/30 rounded-lg text-sky-200 flex items-start gap-2">
                     <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
                     <p>
@@ -1806,11 +1794,11 @@ export default function OperacionesComerciales({
                           <span className="text-slate-400">
                             {h.estadoAnterior === 'INICIO'
                               ? 'Inicio'
-                              : getOperacionEstadoLabel(h.estadoAnterior)}
+                              : getOperacionEstadoLabel(h.estadoAnterior, true)}
                           </span>
                           <span className="text-slate-500">→</span>
                           <span className="font-bold text-white">
-                            {getOperacionEstadoLabel(h.estadoNuevo)}
+                            {getOperacionEstadoLabel(h.estadoNuevo, true)}
                           </span>
                           {h.reprogramacion && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-950/50 text-amber-300 border border-amber-500/40 text-[10px] font-bold">

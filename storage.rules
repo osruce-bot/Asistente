@@ -6,7 +6,9 @@ service firebase.storage {
     }
 
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     function isVerifiedSignedIn() {
@@ -32,7 +34,7 @@ service firebase.storage {
       allow delete: if false;
     }
 
-    // Recibos por Honorarios de comisiones por cierre (administrador o asistente titular)
+    // Recibos por Honorarios de comisiones por cierre (administrador o asistente autenticado)
     match /comercial/rxh/{operacionId}/{fileName} {
       allow read: if isSignedIn();
       allow write: if isSignedIn() && isValidDocumentUpload();

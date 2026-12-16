@@ -496,24 +496,51 @@ export function groupCommercialTotalsByCurrency(
 }
 
 // =========================================================================
-// METADATOS DE LOS 15 ESTADOS COMERCIALES Y 6 ESTADOS ECONÓMICOS
+// METADATOS DE LOS 7 ESTADOS COMERCIALES COMPACTOS Y 6 ESTADOS ECONÓMICOS
 // =========================================================================
+
+/**
+ * Normaliza cualquier estado comercial (incluyendo estados intermedios históricos)
+ * al flujo compacto vigente de 7 estados.
+ */
+export function normalizeOperacionEstado(
+  estado?: EstadoOperacionComercial | string | null
+): EstadoOperacionComercial {
+  switch (estado) {
+    case EstadoOperacionComercial.PROSPECTO:
+    case EstadoOperacionComercial.CONTACTADO:
+    case EstadoOperacionComercial.INTERESADO:
+      return EstadoOperacionComercial.PROSPECTO;
+    case EstadoOperacionComercial.CITA_AGENDADA:
+    case EstadoOperacionComercial.CITA_CONFIRMADA:
+    case EstadoOperacionComercial.CITA_REALIZADA:
+      return EstadoOperacionComercial.CITA_AGENDADA;
+    case EstadoOperacionComercial.CAPTADO:
+    case EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL:
+    case EstadoOperacionComercial.PUBLICADO:
+    case EstadoOperacionComercial.GESTION_COMERCIAL:
+    case EstadoOperacionComercial.NEGOCIACION:
+      return EstadoOperacionComercial.CAPTADO;
+    case EstadoOperacionComercial.CERRADO:
+      return EstadoOperacionComercial.CERRADO;
+    case EstadoOperacionComercial.SUSPENDIDO:
+      return EstadoOperacionComercial.SUSPENDIDO;
+    case EstadoOperacionComercial.CANCELADO:
+      return EstadoOperacionComercial.CANCELADO;
+    case EstadoOperacionComercial.NO_CAPTADO:
+      return EstadoOperacionComercial.NO_CAPTADO;
+    default:
+      return EstadoOperacionComercial.PROSPECTO;
+  }
+}
 
 export const ASSISTANT_ALLOWED_OP_STATES: EstadoOperacionComercial[] = [
   EstadoOperacionComercial.PROSPECTO,
-  EstadoOperacionComercial.CONTACTADO,
-  EstadoOperacionComercial.INTERESADO,
   EstadoOperacionComercial.CITA_AGENDADA,
-  EstadoOperacionComercial.CITA_CONFIRMADA,
-  EstadoOperacionComercial.CITA_REALIZADA,
-  EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL,
 ];
 
 export const ADMIN_ONLY_OP_STATES: EstadoOperacionComercial[] = [
   EstadoOperacionComercial.CAPTADO,
-  EstadoOperacionComercial.PUBLICADO,
-  EstadoOperacionComercial.GESTION_COMERCIAL,
-  EstadoOperacionComercial.NEGOCIACION,
   EstadoOperacionComercial.CERRADO,
   EstadoOperacionComercial.SUSPENDIDO,
   EstadoOperacionComercial.CANCELADO,
@@ -522,24 +549,20 @@ export const ADMIN_ONLY_OP_STATES: EstadoOperacionComercial[] = [
 
 export const ALL_OP_STATES_ORDERED: EstadoOperacionComercial[] = [
   EstadoOperacionComercial.PROSPECTO,
-  EstadoOperacionComercial.CONTACTADO,
-  EstadoOperacionComercial.INTERESADO,
   EstadoOperacionComercial.CITA_AGENDADA,
-  EstadoOperacionComercial.CITA_CONFIRMADA,
-  EstadoOperacionComercial.CITA_REALIZADA,
   EstadoOperacionComercial.CAPTADO,
-  EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL,
-  EstadoOperacionComercial.PUBLICADO,
-  EstadoOperacionComercial.GESTION_COMERCIAL,
-  EstadoOperacionComercial.NEGOCIACION,
   EstadoOperacionComercial.CERRADO,
   EstadoOperacionComercial.SUSPENDIDO,
   EstadoOperacionComercial.CANCELADO,
   EstadoOperacionComercial.NO_CAPTADO,
 ];
 
-export function getOperacionEstadoLabel(estado: EstadoOperacionComercial): string {
-  switch (estado) {
+export function getOperacionEstadoLabel(
+  estado: EstadoOperacionComercial,
+  preserveLegacy = false
+): string {
+  const effective = preserveLegacy ? estado : normalizeOperacionEstado(estado);
+  switch (effective) {
     case EstadoOperacionComercial.PROSPECTO:
       return 'Prospecto';
     case EstadoOperacionComercial.CONTACTADO:
@@ -571,30 +594,24 @@ export function getOperacionEstadoLabel(estado: EstadoOperacionComercial): strin
     case EstadoOperacionComercial.NO_CAPTADO:
       return 'No captado';
     default:
-      return estado;
+      return effective;
   }
 }
 
 export function getOperacionEstadoBadge(estado: EstadoOperacionComercial): string {
-  switch (estado) {
+  switch (normalizeOperacionEstado(estado)) {
     case EstadoOperacionComercial.CERRADO:
       return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-bold';
     case EstadoOperacionComercial.CAPTADO:
-    case EstadoOperacionComercial.PUBLICADO:
-    case EstadoOperacionComercial.GESTION_COMERCIAL:
-    case EstadoOperacionComercial.NEGOCIACION:
       return 'bg-sky-500/15 text-sky-300 border border-sky-500/35 font-bold';
-    case EstadoOperacionComercial.PRODUCCION_AUDIOVISUAL:
-    case EstadoOperacionComercial.CITA_CONFIRMADA:
-    case EstadoOperacionComercial.CITA_REALIZADA:
-      return 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/35';
-    case EstadoOperacionComercial.SUSPENDIDO:
     case EstadoOperacionComercial.CITA_AGENDADA:
-    case EstadoOperacionComercial.INTERESADO:
       return 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
+    case EstadoOperacionComercial.SUSPENDIDO:
+      return 'bg-orange-500/15 text-orange-300 border border-orange-500/35';
     case EstadoOperacionComercial.CANCELADO:
     case EstadoOperacionComercial.NO_CAPTADO:
       return 'bg-rose-500/15 text-rose-300 border border-rose-500/35';
+    case EstadoOperacionComercial.PROSPECTO:
     default:
       return 'bg-slate-500/15 text-slate-300 border border-slate-500/35';
   }
