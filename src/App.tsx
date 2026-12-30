@@ -64,6 +64,7 @@ import AsistentesManager from './components/AsistentesManager';
 import CitasManager from './components/CitasManager';
 import CalendarView from './components/CalendarView';
 import { SupabaseConnectButton } from './components/SupabaseConnectButton';
+import { isSupabaseConfigured, signInSupabase } from './lib/supabase';
 import ReportesLiquidacion from './components/ReportesLiquidacion';
 import ConfigManager from './components/ConfigManager';
 import LockScreen from './components/LockScreen';
@@ -1085,6 +1086,9 @@ export default function App() {
         return;
       }
       await signInWithEmailAndPassword(auth, normalized.authEmail, password);
+      if (isSupabaseConfigured && normalized.authEmail.includes('@')) {
+        void signInSupabase(normalized.authEmail, password).catch(() => {});
+      }
     } catch (err: any) {
       const mapped = mapFirebaseAuthError(err);
       setAuthError(mapped.message);
