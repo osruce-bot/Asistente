@@ -67,7 +67,7 @@ export const SupabaseConnectButton: React.FC<Props> = ({ citas }) => {
           type="button"
           onClick={() => void signOutSupabase()}
           title={`Conectado a Supabase (${email}). Clic para cerrar sesión.`}
-          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 text-emerald-200 font-bold hover:bg-emerald-500/25 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 text-emerald-200 font-bold hover:bg-emerald-500/25 transition cursor-pointer"
         >
           <span>Supabase: {email.split('@')[0]}</span>
         </button>
@@ -75,9 +75,9 @@ export const SupabaseConnectButton: React.FC<Props> = ({ citas }) => {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-amber-500/35 bg-amber-500/15 text-amber-200 font-bold hover:bg-amber-500/25 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-amber-500/35 bg-amber-500/15 text-amber-200 font-bold hover:bg-amber-500/25 transition cursor-pointer"
         >
-          <span>Conectar Supabase</span>
+          <span>Supabase: Sin conectar</span>
         </button>
       )}
 
