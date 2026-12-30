@@ -63,6 +63,7 @@ import Dashboard from './components/Dashboard';
 import AsistentesManager from './components/AsistentesManager';
 import CitasManager from './components/CitasManager';
 import CalendarView from './components/CalendarView';
+import { SupabaseConnectButton } from './components/SupabaseConnectButton';
 import ReportesLiquidacion from './components/ReportesLiquidacion';
 import ConfigManager from './components/ConfigManager';
 import LockScreen from './components/LockScreen';
@@ -3350,6 +3351,7 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 text-xs relative">
+              <SupabaseConnectButton citas={citas} />
               {/* Centro interno de alertas de seguimiento */}
               {(() => {
                 const vencidasCount = seguimientoAlerts.filter((a) => a.severidad === 'vencida').length;
