@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Play", Arial, "Helvetica Neue", sans-serif;
-  --font-mono: "Play", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
 
   /* Identidad corporativa RE/MAX Power Expo en tema oscuro */
   --color-primary: #004CE6;
@@ -15,14 +15,18 @@
   --color-charcoal: #080D1A;
 }
 
+html,
+body,
+* {
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif !important;
+}
+
 html {
   font-size: 100%;
-  font-family: "Play", Arial, "Helvetica Neue", sans-serif;
   color-scheme: dark;
 }
 
 body {
-  font-family: "Play", Arial, "Helvetica Neue", sans-serif;
   background-color: #080D1A;
   color: #f1f5f9;
   -webkit-font-smoothing: antialiased;
